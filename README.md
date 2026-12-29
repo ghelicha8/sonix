@@ -1,5 +1,7 @@
 # Sonix — God-Mode (v2.0.0)
 
+> **Download Final Android APK (v2.0.0):** [Sonix-v2.0.0-final.apk](https://github.com/ghelicha8/sonix/raw/main/releases/Sonix-v2.0.0-final.apk) (`47 MB` • `com.sonix.godmode` • `arm64-v8a` + `armeabi-v7a` • Android 7.0–16 / API 24–36)
+
 Cross-platform Expo (React Native + Web + Android) music, podcast, lyrics, DJ & visual studio featuring:
 
 - **Strict 5-Tab Musical-Note Architecture:** `Home`, `Artists`, centered glowing `Search`, `Lyrics` (clean synced view with tap-line seek & tap-word translate), and `Library` — plus persistent Top Header Bar (`3D Crystal Logo`, `Note Shield` with live ping & double-tap emergency switch, `Notification Bell`, `Settings Gear`) and Floating Mini-Player.
