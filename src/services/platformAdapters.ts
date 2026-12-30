@@ -1,4 +1,8 @@
 import {
+  fetchInstagramTrendingReelsLive,
+  resolveReelAudioLinkLive,
+} from '../features/aggregator/instagramTrending';
+import {
   fetchPodcastEpisodesFromRss,
   fetchTopPodcastShowsLive,
   resolveCastboxOrRssUrl,
@@ -33,11 +37,13 @@ export {
   buildSoundCloudEmbedUrl,
   buildSpotifyEmbedUrl,
   buildYouTubeEmbedUrl,
+  fetchInstagramTrendingReelsLive,
   fetchLiveSyncedLyrics,
   fetchPodcastEpisodesFromRss,
   fetchTopPodcastShowsLive,
   parseLrcSyncedLyrics,
   resolveCastboxOrRssUrl,
+  resolveReelAudioLinkLive,
   resolveYouTubeStreamUrls,
   searchPodcastShowsLive,
   searchSoundCloudArtistsLive,
@@ -48,19 +54,38 @@ export {
 };
 
 /**
- * Unified Live Search across ALL 4 Real Platforms (Spotify/Catalog, YouTube Music, SoundCloud, Castbox Podcasts)
+ * Unified Live Search across ALL 4 Real Platforms + Instagram Reels Trending
  * returning real tracks, real artists, and real podcast shows with ZERO mock data.
  */
 export async function searchAllPlatformsLive(
   query: string,
   options?: {
-    platform?: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox';
+    platform?: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' | 'instagram';
     spotifyAccessToken?: string;
   }
 ): Promise<{ tracks: Track[]; artists: Artist[]; podcasts: PodcastShow[] }> {
   const q = query.trim();
   if (!q) return { tracks: [], artists: [], podcasts: [] };
   const plat = options?.platform || 'all';
+
+  if (plat === 'instagram') {
+    const [ytReels, scReels] = await Promise.allSettled([
+      searchYouTubeMusicLive(`${q} reels trending`, 8),
+      searchSoundCloudLive(`${q} remix reels`, 8),
+    ]);
+    const reelsTracks: Track[] = [];
+    if (scReels.status === 'fulfilled') {
+      reelsTracks.push(
+        ...scReels.value.map((t) => ({ ...t, platform: 'instagram' as const, genre: 'Reels Trending' }))
+      );
+    }
+    if (ytReels.status === 'fulfilled') {
+      reelsTracks.push(
+        ...ytReels.value.map((t) => ({ ...t, platform: 'instagram' as const, genre: 'Reels Trending' }))
+      );
+    }
+    return { tracks: reelsTracks, artists: [], podcasts: [] };
+  }
 
   const [spRes, ytRes, scRes, scArtRes, podRes] = await Promise.allSettled([
     plat === 'all' || plat === 'spotify'
@@ -146,6 +171,12 @@ export async function resolveUniversalMediaLinkLive(rawUrl: string): Promise<Tra
   const url = rawUrl.trim();
   if (!url) return null;
 
+  // Instagram Reel / TikTok Link Audio Grabber
+  if (/instagram\.com|tiktok\.com/i.test(url)) {
+    const reelTrack = await resolveReelAudioLinkLive(url);
+    if (reelTrack) return reelTrack;
+  }
+
   // Castbox / RSS Podcast Link
   if (/castbox\.fm|\.xml|rss|feed/i.test(url)) {
     const resolved = await resolveCastboxOrRssUrl(url);
@@ -224,7 +255,7 @@ export async function resolveUniversalMediaLinkLive(rawUrl: string): Promise<Tra
 }
 
 /**
- * Synchronous Universal Link Parser supporting Spotify, YouTube, SoundCloud, Castbox RSS, direct MP3/M4A.
+ * Synchronous Universal Link Parser supporting Spotify, YouTube, SoundCloud, Instagram Reels, Castbox RSS, direct MP3/M4A.
  */
 export function parseUniversalMediaLink(rawUrl: string): Track | null {
   const url = rawUrl.trim();
@@ -265,6 +296,11 @@ export function parseUniversalMediaLink(rawUrl: string): Track | null {
     title = decodeURIComponent(url.split('/').filter(Boolean).pop() || 'SoundCloud Track').replace(/-/g, ' ');
     artistName = 'SoundCloud';
     coverColors = ['#EA580C', '#F97316', '#FACC15'];
+  } else if (/instagram\.com|tiktok\.com/i.test(url)) {
+    platform = 'instagram';
+    title = 'Instagram / TikTok Reel Audio';
+    artistName = 'Reels Audio Grab';
+    coverColors = ['#DB2777', '#EC4899', '#F59E0B'];
   } else if (/castbox\.fm|\.xml|rss|feed/i.test(url)) {
     platform = 'castbox';
     title = 'Castbox RSS Podcast';

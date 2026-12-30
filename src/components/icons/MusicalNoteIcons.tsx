@@ -758,6 +758,10 @@ export function PlatformIcon({
     }
     case 'castbox':
       return <PodcastMicIcon size={size} color={color || '#14B8A6'} />;
+    case 'telegram':
+      return <TelegramPlaneIcon size={size} color={color || '#229ED9'} />;
+    case 'instagram':
+      return <InstagramReelIcon size={size} color={color || '#EC4899'} />;
     case 'dj-set':
       return <DjTurntableIcon size={size} color={color || '#A855F7'} />;
     case 'time-capsule':
@@ -907,4 +911,61 @@ export function ShareExternalIcon({ size = 17, color = '#FFFFFF' }: IconProps) {
     </Svg>
   );
 }
+
+export function TelegramPlaneIcon({ size = 17, color = '#229ED9' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M21 4L2.8 11.2L9.6 13.7L18.2 7.4L11.8 15.1L16.8 19.6L21 4Z"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      <Line x1="9.6" y1="13.7" x2="11.2" y2="19.5" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function InstagramReelIcon({ size = 17, color = '#EC4899' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="3.5" y="3.5" width="17" height="17" rx="4.5" stroke={color} strokeWidth={1.9} />
+      <Line x1="3.5" y1="9" x2="20.5" y2="9" stroke={color} strokeWidth={1.6} />
+      <Line x1="9" y1="3.5" x2="11.5" y2="9" stroke={color} strokeWidth={1.6} />
+      <Line x1="14.5" y1="3.5" x2="17" y2="9" stroke={color} strokeWidth={1.6} />
+      <Polygon points="10.2,12 15.6,15 10.2,18" fill={color} />
+    </Svg>
+  );
+}
+
+export function UpdateCloudIcon({ size = 17, color = '#38BDF8' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M6.5 18.5H17.5A4 4 0 0 0 18.2 10.6A5.5 5.5 0 0 0 7.4 9.5A3.8 3.8 0 0 0 6.5 18.5Z"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinejoin="round"
+      />
+      <Line x1="12" y1="11.5" x2="12" y2="16.5" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Polyline points="9.8 14.3 12 16.5 14.2 14.3" stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+export function BookmarkIcon({ size = 17, color = '#38BDF8', filled = false }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M6 4.5H18V20.5L12 16.2L6 20.5V4.5Z"
+        fill={filled ? color : 'none'}
+        stroke={color}
+        strokeWidth={1.9}
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 

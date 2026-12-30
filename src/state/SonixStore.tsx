@@ -1,6 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Linking } from 'react-native';
 import { INITIAL_SYNCED_DEVICES } from '../data/catalog';
 import { sonixDb } from '../db/sonixDatabase';
+import { fetchInstagramTrendingReelsLive } from '../features/aggregator/instagramTrending';
 import {
   exportPodcastsToOpml,
   fetchPodcastEpisodesFromRss,
@@ -17,6 +19,11 @@ import {
 } from '../features/aggregator/spotifyClient';
 import { resolveYouTubeStreamUrls } from '../features/aggregator/youtubeClient';
 import {
+  parseIncomingSharedAudioUri,
+  requestAndroid11TelegramFolderAccess,
+  scanTelegramMusicAuto,
+} from '../features/library-storage/telegramScanner';
+import {
   extractLinesFromSubscriptionText,
   fetchLiveNoteShieldNodes,
   parseAndDeduplicateUris,
@@ -27,6 +34,12 @@ import {
   fetchLiveSyncedLyrics,
   translateTextLive,
 } from '../features/search-lyrics/lyricsClient';
+import {
+  checkForGitHubReleaseUpdate,
+  downloadAndInstallAndroidApk,
+  type DownloadUpdateProgress,
+  type GitHubUpdateInfo,
+} from '../features/updater/githubUpdater';
 import { audioEngine, EQ_PRESETS } from '../services/audioEngine';
 import { crossDeviceSync } from '../services/crossDeviceSync';
 import {
@@ -42,6 +55,7 @@ import {
 } from '../services/platformAdapters';
 import type {
   Artist,
+  AudioBookmark,
   AudioEqState,
   ContentLanguage,
   LyricLine,
@@ -62,6 +76,7 @@ const KV_FAVORITES = 'sonix.favorites.v4';
 const KV_PINNED = 'sonix.pinned.v4';
 const KV_VOCAB = 'sonix.vocab.v4';
 const KV_QUOTES = 'sonix.quotes.v4';
+const KV_BOOKMARKS = 'sonix.bookmarks.v4';
 
 export const DEFAULT_SETTINGS: SonixSettings = {
   uiLanguage: 'en',
@@ -118,6 +133,7 @@ export const DEFAULT_SETTINGS: SonixSettings = {
   hearingMaxDb: 82,
 
   previewViewport: 'mobile',
+  autoCheckUpdates: true,
 };
 
 export type DeleteMode = 'playlist-only' | 'offline-cache' | 'trash-30d' | 'permanent';
@@ -125,6 +141,7 @@ export type DeleteMode = 'playlist-only' | 'offline-cache' | 'trash-30d' | 'perm
 interface SonixStoreValue {
   // Real catalog & SQLite entities
   tracks: Track[];
+  instagramTrendingTracks: Track[];
   artists: Artist[];
   followedArtists: Artist[];
   playlists: Playlist[];
@@ -137,23 +154,41 @@ interface SonixStoreValue {
   pinnedIds: string[];
   vocabDeck: VocabItem[];
   quoteVault: QuoteItem[];
+  bookmarks: AudioBookmark[];
 
   // Live statuses
   liveCatalogStatus: 'loading' | 'live' | 'offline';
   isScanningLocal: boolean;
   localScanMessage: string | null;
+  isScanningTelegram: boolean;
+  telegramScanMessage: string | null;
   isLoadingLyrics: boolean;
   voiceBoostEnabled: boolean;
   setVoiceBoostEnabled: (enabled: boolean) => void;
+  vocalRemoverLevel: number;
+  setVocalRemoverLevel: (level: number) => void;
+
+  // In-App GitHub Auto-Updater
+  updateInfo: GitHubUpdateInfo | null;
+  checkingUpdate: boolean;
+  updateDownloading: boolean;
+  updateProgress: DownloadUpdateProgress | null;
+  updateStatusMsg: string | null;
+  checkAppUpdate: (silent?: boolean) => Promise<GitHubUpdateInfo | null>;
+  installAppUpdate: () => Promise<void>;
+  cancelAppUpdateDownload: () => void;
 
   // Live fetching & search
   refreshLiveCatalog: () => Promise<void>;
   refreshTrendingPodcasts: () => Promise<void>;
+  refreshInstagramTrending: () => Promise<void>;
   runLiveSearch: (
     query: string,
-    platform?: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox'
+    platform?: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' | 'instagram'
   ) => Promise<{ tracks: Track[]; artists: Artist[]; podcasts: PodcastShow[] }>;
   scanLocalDeviceAudio: () => Promise<string>;
+  scanTelegramMusic: () => Promise<string>;
+  grantTelegramSafFolder: () => Promise<string>;
   connectSpotifyPKCE: (clientId: string) => Promise<{ ok: boolean; message: string }>;
   syncSpotifyAccount: () => Promise<string>;
 
@@ -173,13 +208,19 @@ interface SonixStoreValue {
   prevTrack: () => void;
   seekTo: (sec: number) => void;
   previewTrack15s: (track: Track) => void;
+  addBookmark: (label?: string) => void;
+  removeBookmark: (id: string) => void;
+  reorderQueueTrack: (trackId: string, direction: 'up' | 'down') => void;
 
   // Global Add-to-Playlist modal trigger
   playlistPickerTrack: Track | null;
   openPlaylistPicker: (track: Track | null) => void;
 
-  // Real SQLite Custom Playlist CRUD
+  // Real SQLite Custom Playlist CRUD & Library Utilities
   createPlaylist: (name: string, description?: string, coverColor?: string) => Promise<Playlist>;
+  createTimeCapsulePlaylist: (name: string, unlockDate: string, trackIds: string[]) => Promise<Playlist>;
+  mergePlaylists: (name: string, sourcePlaylistIds: string[]) => Promise<Playlist>;
+  removeDuplicateTracks: () => number;
   deletePlaylist: (playlistId: string) => Promise<void>;
   addTrackToPlaylist: (track: Track, playlistId: string) => Promise<void>;
   removeTrackFromPlaylist: (trackId: string, playlistId: string) => Promise<void>;
@@ -251,6 +292,7 @@ const SonixStoreContext = createContext<SonixStoreValue | null>(null);
 
 export function SonixStoreProvider({ children }: { children: React.ReactNode }) {
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [instagramTrendingTracks, setInstagramTrendingTracks] = useState<Track[]>([]);
   const [discoveredArtists, setDiscoveredArtists] = useState<Artist[]>([]);
   const [followedArtists, setFollowedArtists] = useState<Artist[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
@@ -263,12 +305,24 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
   const [pinnedIds, setPinnedIds] = useState<string[]>([]);
   const [vocabDeck, setVocabDeck] = useState<VocabItem[]>([]);
   const [quoteVault, setQuoteVault] = useState<QuoteItem[]>([]);
+  const [bookmarks, setBookmarks] = useState<AudioBookmark[]>([]);
 
   const [liveCatalogStatus, setLiveCatalogStatus] = useState<'loading' | 'live' | 'offline'>('loading');
   const [isScanningLocal, setIsScanningLocal] = useState(false);
   const [localScanMessage, setLocalScanMessage] = useState<string | null>(null);
+  const [isScanningTelegram, setIsScanningTelegram] = useState(false);
+  const [telegramScanMessage, setTelegramScanMessage] = useState<string | null>(null);
   const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
   const [voiceBoostEnabled, setVoiceBoostEnabledState] = useState(false);
+  const [vocalRemoverLevel, setVocalRemoverLevelState] = useState(0);
+
+  // In-App GitHub Auto-Updater state
+  const [updateInfo, setUpdateInfo] = useState<GitHubUpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateDownloading, setUpdateDownloading] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<DownloadUpdateProgress | null>(null);
+  const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null);
+  const updateAbortRef = useRef<AbortController | null>(null);
 
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -340,6 +394,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
           rawPinned,
           rawVocab,
           rawQuotes,
+          rawBookmarks,
         ] = await Promise.all([
           sonixDb.getPlaylists(),
           sonixDb.getFollowedArtists(),
@@ -351,6 +406,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
           sonixDb.getKV(KV_PINNED),
           sonixDb.getKV(KV_VOCAB),
           sonixDb.getKV(KV_QUOTES),
+          sonixDb.getKV(KV_BOOKMARKS),
         ]);
 
         if (!active) return;
@@ -365,6 +421,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         if (rawPinned) setPinnedIds(JSON.parse(rawPinned));
         if (rawVocab) setVocabDeck(JSON.parse(rawVocab));
         if (rawQuotes) setQuoteVault(JSON.parse(rawQuotes));
+        if (rawBookmarks) setBookmarks(JSON.parse(rawBookmarks));
 
         if (dbCachedTracks.length > 0) {
           const dlMap = new Map(dbDownloads.map((d) => [d.trackId, d]));
@@ -473,16 +530,30 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     }
   }, [settings.spotifyAccessToken, mergeTracksAndCache, mergeArtists]);
 
+  // 3b. Hydrate REAL Instagram Trending / Reels Hits
+  const refreshInstagramTrending = useCallback(async () => {
+    try {
+      const reels = await fetchInstagramTrendingReelsLive(settings.uiLanguage, 16);
+      if (reels.length > 0) {
+        setInstagramTrendingTracks(reels);
+        mergeTracksAndCache(reels, false);
+      }
+    } catch {
+      // ignore if offline
+    }
+  }, [settings.uiLanguage, mergeTracksAndCache]);
+
   useEffect(() => {
     void refreshLiveCatalog();
     void refreshTrendingPodcasts();
-  }, [refreshLiveCatalog, refreshTrendingPodcasts]);
+    void refreshInstagramTrending();
+  }, [refreshLiveCatalog, refreshTrendingPodcasts, refreshInstagramTrending]);
 
-  // 4. Unified 4-Platform Live Search
+  // 4. Unified 4-Platform + Instagram Reels Live Search
   const runLiveSearch = useCallback(
     async (
       query: string,
-      platform: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' = 'all'
+      platform: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' | 'instagram' = 'all'
     ): Promise<{ tracks: Track[]; artists: Artist[]; podcasts: PodcastShow[] }> => {
       const res = await searchAllPlatformsLive(query, {
         platform,
@@ -1234,6 +1305,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
             translation,
             language: lang,
             trackTitle: currentTrack?.title || 'Track',
+            timeSec: Math.max(0, Math.floor(positionSec)),
             savedAt: new Date().toLocaleTimeString(),
           },
           ...prev,
@@ -1242,7 +1314,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         return next;
       });
     },
-    [currentTrack?.title]
+    [currentTrack?.title, positionSec]
   );
 
   const saveLyricQuote = useCallback(
@@ -1264,6 +1336,226 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     },
     [currentTrack?.title, currentTrack?.artistName]
   );
+
+  const addBookmark = useCallback(
+    (label?: string) => {
+      if (!currentTrack) return;
+      const tSec = Math.max(0, Math.floor(positionSec));
+      const m = Math.floor(tSec / 60);
+      const s = tSec % 60;
+      const item: AudioBookmark = {
+        id: `bm-${Date.now()}`,
+        trackId: currentTrack.id,
+        timeSec: tSec,
+        label: label?.trim() || `Moment ${m}:${s < 10 ? '0' : ''}${s}`,
+      };
+      setBookmarks((prev) => {
+        const next = [item, ...prev.slice(0, 49)];
+        void sonixDb.setKV(KV_BOOKMARKS, JSON.stringify(next)).catch(() => {});
+        return next;
+      });
+    },
+    [currentTrack, positionSec]
+  );
+
+  const removeBookmark = useCallback((id: string) => {
+    setBookmarks((prev) => {
+      const next = prev.filter((b) => b.id !== id);
+      void sonixDb.setKV(KV_BOOKMARKS, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const reorderQueueTrack = useCallback((trackId: string, direction: 'up' | 'down') => {
+    setTracks((prev) => {
+      const idx = prev.findIndex((t) => t.id === trackId);
+      if (idx < 0) return prev;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= prev.length) return prev;
+      const copy = [...prev];
+      [copy[idx], copy[swapIdx]] = [copy[swapIdx], copy[idx]];
+      return copy;
+    });
+  }, []);
+
+  const createTimeCapsulePlaylist = useCallback(
+    async (name: string, unlockDate: string, trackIds: string[]): Promise<Playlist> => {
+      const created: Playlist = {
+        id: `capsule-${Date.now()}`,
+        name: name.trim() || 'Music Time Capsule',
+        description: `Sealed until ${unlockDate}`,
+        coverColor: '#A855F7',
+        trackIds,
+        isTimeCapsule: true,
+        unlockDate,
+        createdAt: new Date().toISOString(),
+      };
+      setPlaylists((prev) => [created, ...prev]);
+      await sonixDb.upsertPlaylist(created);
+      return created;
+    },
+    []
+  );
+
+  const mergePlaylists = useCallback(
+    async (name: string, sourcePlaylistIds: string[]): Promise<Playlist> => {
+      const selected = playlists.filter((p) => sourcePlaylistIds.includes(p.id));
+      const mergedIds = Array.from(new Set(selected.flatMap((p) => p.trackIds)));
+      const created: Playlist = {
+        id: `pl-merged-${Date.now()}`,
+        name: name.trim() || 'Merged Playlist',
+        description: `Merged ${selected.length} playlists (${mergedIds.length} unique tracks)`,
+        coverColor: '#10B981',
+        trackIds: mergedIds,
+        createdAt: new Date().toISOString(),
+      };
+      setPlaylists((prev) => [created, ...prev]);
+      await sonixDb.upsertPlaylist(created);
+      return created;
+    },
+    [playlists]
+  );
+
+  const removeDuplicateTracks = useCallback((): number => {
+    let removedCount = 0;
+    setTracks((prev) => {
+      const seen = new Set<string>();
+      const cleaned: Track[] = [];
+      for (const tr of prev) {
+        const key = `${tr.title.toLowerCase().trim()}::${tr.artistName.toLowerCase().trim()}`;
+        if (seen.has(key)) {
+          removedCount += 1;
+          continue;
+        }
+        seen.add(key);
+        cleaned.push(tr);
+      }
+      return cleaned;
+    });
+    return removedCount;
+  }, []);
+
+  // 14. Real Telegram Music Detector + Android 11+ SAF + Direct Open-With / Share Intent
+  const scanTelegramMusic = useCallback(async (): Promise<string> => {
+    setIsScanningTelegram(true);
+    try {
+      const res = await scanTelegramMusicAuto();
+      setTelegramScanMessage(res.message);
+      if (res.tracks.length > 0) {
+        mergeTracksAndCache(res.tracks, true);
+      }
+      return res.message;
+    } finally {
+      setIsScanningTelegram(false);
+    }
+  }, [mergeTracksAndCache]);
+
+  const grantTelegramSafFolder = useCallback(async (): Promise<string> => {
+    setIsScanningTelegram(true);
+    try {
+      const res = await requestAndroid11TelegramFolderAccess();
+      setTelegramScanMessage(res.message);
+      if (res.tracks.length > 0) {
+        mergeTracksAndCache(res.tracks, true);
+      }
+      return res.message;
+    } finally {
+      setIsScanningTelegram(false);
+    }
+  }, [mergeTracksAndCache]);
+
+  useEffect(() => {
+    const handleIncomingAudio = (url: string | null | undefined) => {
+      if (!url) return;
+      const incoming = parseIncomingSharedAudioUri(url);
+      if (incoming) {
+        mergeTracksAndCache([incoming], true);
+        playTrack(incoming);
+        setTelegramScanMessage(`Opened shared audio: ${incoming.title}`);
+      }
+    };
+    void Linking.getInitialURL().then(handleIncomingAudio).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => handleIncomingAudio(url));
+    return () => sub.remove();
+  }, [mergeTracksAndCache, playTrack]);
+
+  // 15. In-App GitHub Auto-Updater (`ghelicha8/sonix`)
+  const checkAppUpdate = useCallback(async (silent = false): Promise<GitHubUpdateInfo | null> => {
+    setCheckingUpdate(true);
+    if (!silent) setUpdateStatusMsg('Checking GitHub Releases (ghelicha8/sonix)...');
+    try {
+      const info = await checkForGitHubReleaseUpdate();
+      setUpdateInfo(info);
+      setUpdateStatusMsg(
+        info.hasUpdate
+          ? `New version ${info.tagName} available! Tap Download & Install for seamless in-place update.`
+          : `You are up to date (v${info.currentVersion} • latest ${info.tagName}).`
+      );
+      return info;
+    } catch (err) {
+      if (!silent) {
+        setUpdateStatusMsg(
+          `Update check failed: ${err instanceof Error ? err.message : 'Check internet or Note Shield.'}`
+        );
+      }
+      return null;
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, []);
+
+  const cancelAppUpdateDownload = useCallback(() => {
+    updateAbortRef.current?.abort();
+    updateAbortRef.current = null;
+    setUpdateDownloading(false);
+    setUpdateProgress(null);
+    setUpdateStatusMsg('Update download cancelled.');
+  }, []);
+
+  const installAppUpdate = useCallback(async () => {
+    const info = updateInfo || (await checkAppUpdate(false));
+    if (!info?.apkDownloadUrl) {
+      setUpdateStatusMsg('No direct .apk download URL found in the latest release yet.');
+      return;
+    }
+    const controller = new AbortController();
+    updateAbortRef.current = controller;
+    setUpdateDownloading(true);
+    setUpdateProgress({ percent: 0, downloadedBytes: 0, totalBytes: info.apkSizeBytes });
+    setUpdateStatusMsg(`Downloading ${info.apkFileName}...`);
+    try {
+      const res = await downloadAndInstallAndroidApk(
+        info.apkDownloadUrl,
+        info.apkFileName,
+        (prog) => setUpdateProgress(prog),
+        controller.signal
+      );
+      setUpdateStatusMsg(res.message);
+    } catch (err) {
+      setUpdateStatusMsg(
+        controller.signal.aborted
+          ? 'Update download cancelled.'
+          : `Download error: ${err instanceof Error ? err.message : 'Tap Retry to resume.'}`
+      );
+    } finally {
+      setUpdateDownloading(false);
+      updateAbortRef.current = null;
+    }
+  }, [updateInfo, checkAppUpdate]);
+
+  useEffect(() => {
+    if (!settings.autoCheckUpdates) return;
+    const t = setTimeout(() => {
+      void checkAppUpdate(true);
+    }, 1800);
+    return () => clearTimeout(t);
+  }, [settings.autoCheckUpdates, checkAppUpdate]);
+
+  const setVocalRemoverLevel = useCallback((level: number) => {
+    const clamped = Math.max(0, Math.min(1, level));
+    setVocalRemoverLevelState(clamped);
+    audioEngine.setVocalRemover(clamped);
+  }, []);
 
   const updateEq = useCallback((patch: Partial<AudioEqState>) => {
     setEqState((prev) => {
@@ -1338,6 +1630,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     <SonixStoreContext.Provider
       value={{
         tracks,
+        instagramTrendingTracks,
         artists,
         followedArtists,
         playlists,
@@ -1350,16 +1643,32 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         pinnedIds,
         vocabDeck,
         quoteVault,
+        bookmarks,
         liveCatalogStatus,
         isScanningLocal,
         localScanMessage,
+        isScanningTelegram,
+        telegramScanMessage,
         isLoadingLyrics,
         voiceBoostEnabled,
         setVoiceBoostEnabled,
+        vocalRemoverLevel,
+        setVocalRemoverLevel,
+        updateInfo,
+        checkingUpdate,
+        updateDownloading,
+        updateProgress,
+        updateStatusMsg,
+        checkAppUpdate,
+        installAppUpdate,
+        cancelAppUpdateDownload,
         refreshLiveCatalog,
         refreshTrendingPodcasts,
+        refreshInstagramTrending,
         runLiveSearch,
         scanLocalDeviceAudio,
+        scanTelegramMusic,
+        grantTelegramSafFolder,
         connectSpotifyPKCE,
         syncSpotifyAccount,
         currentTrack,
@@ -1377,9 +1686,15 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         prevTrack,
         seekTo,
         previewTrack15s,
+        addBookmark,
+        removeBookmark,
+        reorderQueueTrack,
         playlistPickerTrack,
         openPlaylistPicker: setPlaylistPickerTrack,
         createPlaylist,
+        createTimeCapsulePlaylist,
+        mergePlaylists,
+        removeDuplicateTracks,
         deletePlaylist,
         addTrackToPlaylist,
         removeTrackFromPlaylist,

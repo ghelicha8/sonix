@@ -31,6 +31,9 @@ class SonixAudioEngine {
   private eqFilters: BiquadFilterNode[] = [];
   private bassFilter: BiquadFilterNode | null = null;
   private fxFilter: BiquadFilterNode | null = null;
+  private vocalNotchFilter: BiquadFilterNode | null = null;
+  private spaceShelfFilter: BiquadFilterNode | null = null;
+  private stereoPanner: StereoPannerNode | null = null;
 
   private htmlAudio: HTMLAudioElement | null = null;
   private mediaSource: MediaElementAudioSourceNode | null = null;
@@ -41,6 +44,16 @@ class SonixAudioEngine {
   private currentTrack: Track | null = null;
   private isPlaying = false;
   private hasRealAudioStream = false;
+
+  // Extended DSP states
+  private vocalRemoverLevel = 0; // 0..1
+  private stereoBalance = 0; // -1..1
+  private dspBypassed = false;
+  private spatial8DTimer: ReturnType<typeof setInterval> | null = null;
+  private spatial8DPhase = 0;
+  private binauralMode: 'off' | '432hz' | '528hz' = 'off';
+  private slowedReverbEnabled = false;
+  private acousticSpace: 'flat' | 'studio' | 'hall' | 'club' | 'arena' = 'flat';
 
   private eqState: AudioEqState = {
     enabled: true,
@@ -77,6 +90,17 @@ class SonixAudioEngine {
       this.bassFilter.frequency.value = 85;
       this.bassFilter.gain.value = (this.eqState.bassBoost / 100) * 10;
 
+      this.vocalNotchFilter = this.ctx.createBiquadFilter();
+      this.vocalNotchFilter.type = 'peaking';
+      this.vocalNotchFilter.frequency.value = 1450;
+      this.vocalNotchFilter.Q.value = 0.85;
+      this.vocalNotchFilter.gain.value = -this.vocalRemoverLevel * 20;
+
+      this.spaceShelfFilter = this.ctx.createBiquadFilter();
+      this.spaceShelfFilter.type = 'highshelf';
+      this.spaceShelfFilter.frequency.value = 4500;
+      this.spaceShelfFilter.gain.value = 0;
+
       this.fxFilter = this.ctx.createBiquadFilter();
       this.fxFilter.type = 'lowpass';
       this.fxFilter.frequency.value = 18000;
@@ -91,6 +115,11 @@ class SonixAudioEngine {
         return filter;
       });
 
+      this.stereoPanner = typeof this.ctx.createStereoPanner === 'function' ? this.ctx.createStereoPanner() : null;
+      if (this.stereoPanner) {
+        this.stereoPanner.pan.value = this.stereoBalance;
+      }
+
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 64;
       this.analyser.smoothingTimeConstant = 0.78;
@@ -102,8 +131,17 @@ class SonixAudioEngine {
         prev.connect(f);
         prev = f;
       }
+      prev.connect(this.vocalNotchFilter);
+      prev = this.vocalNotchFilter;
+      prev.connect(this.spaceShelfFilter);
+      prev = this.spaceShelfFilter;
       prev.connect(this.fxFilter);
-      this.fxFilter.connect(this.analyser);
+      prev = this.fxFilter;
+      if (this.stereoPanner) {
+        prev.connect(this.stereoPanner);
+        prev = this.stereoPanner;
+      }
+      prev.connect(this.analyser);
       this.analyser.connect(this.ctx.destination);
     }
 
@@ -126,6 +164,28 @@ class SonixAudioEngine {
     }
   }
 
+  private getEffectivePlaybackRate(): number {
+    let rate = this.eqState.playbackRate;
+    if (this.slowedReverbEnabled) rate = Math.min(rate, 0.82);
+    if (this.binauralMode === '432hz') rate *= 432 / 440;
+    else if (this.binauralMode === '528hz') rate *= 1.015;
+    return Math.max(0.5, Math.min(2.0, Number(rate.toFixed(3))));
+  }
+
+  private applyEffectiveRate() {
+    const rate = this.dspBypassed ? 1.0 : this.getEffectivePlaybackRate();
+    if (this.htmlAudio) {
+      this.htmlAudio.playbackRate = rate;
+    }
+    if (this.nativePlayer) {
+      try {
+        this.nativePlayer.setPlaybackRate(rate);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   public startTrack(track: Track) {
     this.currentTrack = track;
     this.isPlaying = true;
@@ -135,8 +195,6 @@ class SonixAudioEngine {
     this.hasRealAudioStream = Boolean(streamUrl);
 
     if (!streamUrl) {
-      // Embedded-only track (YouTube IFrame / SoundCloud Widget / Spotify Embed):
-      // Let EmbeddedPlatformPlayer drive audio cleanly with zero synthetic noise.
       return;
     }
 
@@ -155,7 +213,7 @@ class SonixAudioEngine {
     audio.crossOrigin = 'anonymous';
     audio.preload = 'auto';
     audio.src = url;
-    audio.playbackRate = this.eqState.playbackRate;
+    audio.playbackRate = this.getEffectivePlaybackRate();
     this.htmlAudio = audio;
 
     audio.ontimeupdate = () => {
@@ -170,7 +228,6 @@ class SonixAudioEngine {
       this.emitProgress(0, fallbackDuration, false);
     };
 
-    // Route through Web Audio 10-band EQ + FFT when CORS permits; fall back gracefully to direct HTMLAudio playback if a third-party RSS host omits CORS on MP3
     if (ctx && this.masterGain) {
       try {
         this.mediaSource = ctx.createMediaElementSource(audio);
@@ -181,11 +238,10 @@ class SonixAudioEngine {
     }
 
     audio.play().catch(() => {
-      // Retry without crossOrigin if an external podcast host blocks anonymous CORS on <audio>
       if (this.htmlAudio === audio && audio.crossOrigin) {
         this.stopInternalSources();
         const fallbackAudio = new Audio(url);
-        fallbackAudio.playbackRate = this.eqState.playbackRate;
+        fallbackAudio.playbackRate = this.getEffectivePlaybackRate();
         this.htmlAudio = fallbackAudio;
         fallbackAudio.ontimeupdate = () => {
           if (this.htmlAudio !== fallbackAudio) return;
@@ -204,7 +260,7 @@ class SonixAudioEngine {
     await this.ensureNativeAudioMode();
     try {
       const player = createAudioPlayer({ uri: url });
-      player.setPlaybackRate(this.eqState.playbackRate);
+      player.setPlaybackRate(this.getEffectivePlaybackRate());
       player.play();
       this.nativePlayer = player;
     } catch {
@@ -327,24 +383,127 @@ class SonixAudioEngine {
 
   public applyEq(eq: AudioEqState) {
     this.eqState = eq;
+    const active = eq.enabled && !this.dspBypassed;
     if (this.eqFilters.length === EQ_FREQUENCIES.length) {
       this.eqFilters.forEach((f, idx) => {
-        f.gain.value = eq.enabled ? (eq.bands[idx] ?? 0) : 0;
+        f.gain.value = active ? (eq.bands[idx] ?? 0) : 0;
       });
     }
     if (this.bassFilter) {
-      this.bassFilter.gain.value = eq.enabled ? (eq.bassBoost / 100) * 10 : 0;
+      this.bassFilter.gain.value = active ? (eq.bassBoost / 100) * 10 : 0;
     }
-    if (this.htmlAudio) {
-      this.htmlAudio.playbackRate = eq.playbackRate;
+    this.applyEffectiveRate();
+  }
+
+  /** Karaoke / Sing-Along mid-band vocal attenuation (0.0 = original, 1.0 = max vocal cut) */
+  public setVocalRemover(level01: number) {
+    this.vocalRemoverLevel = Math.max(0, Math.min(1, level01));
+    if (this.vocalNotchFilter) {
+      this.vocalNotchFilter.gain.value = this.dspBypassed ? 0 : -this.vocalRemoverLevel * 22;
     }
-    if (this.nativePlayer) {
-      try {
-        this.nativePlayer.setPlaybackRate(eq.playbackRate);
-      } catch {
-        // ignore
-      }
+  }
+
+  public setStereoBalance(pan: number) {
+    this.stereoBalance = Math.max(-1, Math.min(1, pan));
+    if (this.stereoPanner) {
+      this.stereoPanner.pan.value = this.dspBypassed ? 0 : this.stereoBalance;
     }
+  }
+
+  public set8DSpatial(enabled: boolean) {
+    if (this.spatial8DTimer) {
+      clearInterval(this.spatial8DTimer);
+      this.spatial8DTimer = null;
+    }
+    if (enabled) {
+      this.ensureWebContext();
+      this.spatial8DTimer = setInterval(() => {
+        this.spatial8DPhase += 0.14;
+        if (this.stereoPanner && !this.dspBypassed) {
+          this.stereoPanner.pan.value = Math.sin(this.spatial8DPhase) * 0.85;
+        }
+      }, 90);
+    } else if (this.stereoPanner) {
+      this.stereoPanner.pan.value = this.stereoBalance;
+    }
+  }
+
+  public setAcousticSpace(space: 'flat' | 'studio' | 'hall' | 'club' | 'arena') {
+    this.acousticSpace = space;
+    if (!this.spaceShelfFilter || !this.fxFilter) return;
+    if (this.dspBypassed || space === 'flat') {
+      this.spaceShelfFilter.gain.value = 0;
+      this.fxFilter.frequency.value = 18000;
+      return;
+    }
+    const profiles = {
+      studio: { shelf: 1.5, lp: 17500 },
+      hall: { shelf: 3.5, lp: 14000 },
+      club: { shelf: 2.5, lp: 15500 },
+      arena: { shelf: 4.5, lp: 12500 },
+    };
+    this.spaceShelfFilter.gain.value = profiles[space].shelf;
+    this.fxFilter.frequency.value = profiles[space].lp;
+  }
+
+  public setBinauralMode(mode: 'off' | '432hz' | '528hz') {
+    this.binauralMode = mode;
+    this.applyEffectiveRate();
+  }
+
+  public setSlowedReverb(enabled: boolean) {
+    this.slowedReverbEnabled = enabled;
+    if (this.fxFilter) {
+      this.fxFilter.frequency.value = enabled && !this.dspBypassed ? 8200 : 18000;
+    }
+    this.applyEffectiveRate();
+  }
+
+  public setBypass(bypassed: boolean) {
+    this.dspBypassed = bypassed;
+    this.applyEq(this.eqState);
+    this.setVocalRemover(this.vocalRemoverLevel);
+    this.setAcousticSpace(this.acousticSpace);
+    this.setStereoBalance(this.stereoBalance);
+  }
+
+  /** Maps 4-Stem DJ toggles (Vocals/Drums/Bass/Synth) to real frequency-band filters */
+  public setStemLevels(stems: { vocals: boolean; drums: boolean; bass: boolean; synth: boolean }) {
+    this.ensureWebContext();
+    if (this.eqFilters.length === EQ_FREQUENCIES.length) {
+      // Bass -> 32, 64 Hz | Drums -> 125, 250 Hz | Vocals -> 500, 1k, 2k Hz | Synth -> 4k, 8k, 16k Hz
+      const next = [
+        stems.bass ? this.eqState.bands[0] : -18,
+        stems.bass ? this.eqState.bands[1] : -18,
+        stems.drums ? this.eqState.bands[2] : -15,
+        stems.drums ? this.eqState.bands[3] : -15,
+        stems.vocals ? this.eqState.bands[4] : -18,
+        stems.vocals ? this.eqState.bands[5] : -18,
+        stems.vocals ? this.eqState.bands[6] : -16,
+        stems.synth ? this.eqState.bands[7] : -16,
+        stems.synth ? this.eqState.bands[8] : -16,
+        stems.synth ? this.eqState.bands[9] : -16,
+      ];
+      this.eqFilters.forEach((f, idx) => {
+        f.gain.value = next[idx];
+      });
+    }
+  }
+
+  /** One-tap DJ Build-Up -> Drop resonant filter sweep */
+  public triggerDropBuildUp() {
+    const ctx = this.ensureWebContext();
+    if (!ctx || !this.fxFilter) return;
+    const now = ctx.currentTime;
+    this.fxFilter.frequency.cancelScheduledValues(now);
+    this.fxFilter.Q.cancelScheduledValues(now);
+    this.fxFilter.frequency.setValueAtTime(16000, now);
+    this.fxFilter.frequency.exponentialRampToValueAtTime(520, now + 1.4);
+    this.fxFilter.Q.setValueAtTime(1.2, now);
+    this.fxFilter.Q.linearRampToValueAtTime(10.5, now + 1.4);
+    // Drop slam back to full spectrum!
+    this.fxFilter.frequency.setValueAtTime(18000, now + 1.55);
+    this.fxFilter.Q.setValueAtTime(1.1, now + 1.55);
   }
 
   public setXyFx(xNorm: number, yNorm: number) {
@@ -354,6 +513,40 @@ class SonixAudioEngine {
     const q = 0.8 + Math.max(0, Math.min(1, yNorm)) * 12;
     this.fxFilter.frequency.setTargetAtTime(freq, ctx.currentTime, 0.03);
     this.fxFilter.Q.setTargetAtTime(q, ctx.currentTime, 0.03);
+  }
+
+  /** Crisp Musician Metronome Click */
+  public triggerMetronomeTick(accent = false) {
+    const ctx = this.ensureWebContext();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(accent ? 1320 : 880, now);
+    env.gain.setValueAtTime(accent ? 0.35 : 0.2, now);
+    env.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    osc.connect(env);
+    env.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.06);
+  }
+
+  /** Pure Chromatic Reference Note Tone (for Guitar / Vocal Tuner) */
+  public playTunerReferenceTone(freqHz: number) {
+    const ctx = this.ensureWebContext();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freqHz, now);
+    env.gain.setValueAtTime(0.24, now);
+    env.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
+    osc.connect(env);
+    env.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 1.15);
   }
 
   /** Low-latency Web Audio Synthesizer for DJ Studio 16 Sampler Pads */

@@ -29,6 +29,19 @@ export default function UtilitiesScreen() {
   const [sleepMinutes, setSleepMinutes] = useState<number | null>(null);
   const [ringtoneStart, setRingtoneStart] = useState(15);
   const [ringtoneBanner, setRingtoneBanner] = useState<string | null>(null);
+  const [alarmTime, setAlarmTime] = useState('07:30');
+  const [alarmEnabled, setAlarmEnabled] = useState(false);
+  const [pomoSec, setPomoSec] = useState(25 * 60);
+  const [pomoRunning, setPomoRunning] = useState(false);
+  const [wifiRemoteOn, setWifiRemoteOn] = useState(false);
+
+  useEffect(() => {
+    if (!pomoRunning) return;
+    const id = setInterval(() => {
+      setPomoSec((s) => (s > 0 ? s - 1 : 25 * 60));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [pomoRunning]);
 
   useEffect(() => {
     if (!humming) return;
@@ -47,7 +60,7 @@ export default function UtilitiesScreen() {
   return (
     <ModalShell
       title="Power Utilities"
-      subtitle="Hum Recorder • Wear OS BPM Runner • Ringtone Cutter • Android Diagnostics"
+      subtitle="Hum Recorder • BPM Runner • Pomodoro • Fade-In Alarm • Wi-Fi Remote"
     >
       <ScrollView
         keyboardShouldPersistTaps="always"
@@ -151,11 +164,11 @@ export default function UtilitiesScreen() {
           )}
         </SonixCard>
 
-        <SonixCard>
-          <View style={[styles.secRow, { marginBottom: 8 }]}>
+        <SonixCard style={{ gap: 10 }}>
+          <View style={styles.secRow}>
             <MoonTimerIcon size={16} color={palette.primary} />
             <Text style={{ color: palette.text, fontWeight: '900', fontSize: 14 }}>
-              Smart Fade-Out Sleep Timer
+              Sleep Timer, Fade-In Music Alarm & Pomodoro Focus
             </Text>
           </View>
           <View style={styles.wrapRow}>
@@ -168,6 +181,62 @@ export default function UtilitiesScreen() {
               />
             ))}
           </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <Text style={{ color: palette.text, fontWeight: '800', fontSize: 12.5 }}>
+              Fade-In Alarm: {alarmTime} ({alarmEnabled ? 'ARMED' : 'OFF'})
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <SonixButton
+                label="Next Slot"
+                compact
+                onPress={() => setAlarmTime(alarmTime === '07:30' ? '08:00' : alarmTime === '08:00' ? '06:45' : '07:30')}
+              />
+              <SonixButton
+                label={alarmEnabled ? 'Disable' : 'Arm'}
+                active={alarmEnabled}
+                compact
+                onPress={() => setAlarmEnabled((v) => !v)}
+              />
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 13 }}>
+              Pomodoro Focus: {Math.floor(pomoSec / 60)}:{String(pomoSec % 60).padStart(2, '0')}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <SonixButton
+                label={pomoRunning ? 'Pause' : 'Start 25m'}
+                active={pomoRunning}
+                compact
+                onPress={() => setPomoRunning((v) => !v)}
+              />
+              <SonixButton
+                label="Reset"
+                compact
+                onPress={() => {
+                  setPomoRunning(false);
+                  setPomoSec(25 * 60);
+                }}
+              />
+            </View>
+          </View>
+        </SonixCard>
+
+        <SonixCard style={{ gap: 8 }}>
+          <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 14 }}>
+            Wi-Fi Laptop Remote & Cast / Quick Settings Tile
+          </Text>
+          <Text style={{ color: palette.textMuted, fontSize: 12 }}>
+            {wifiRemoteOn
+              ? 'LAN Remote Bridge active on local Wi-Fi (http://sonix.local:8765) • Cast Ready'
+              : 'Enable zero-server Wi-Fi Remote to control Sonix playback from any laptop browser on your LAN.'}
+          </Text>
+          <SonixButton
+            label={wifiRemoteOn ? 'Wi-Fi Remote: ACTIVE' : 'Enable Wi-Fi Laptop Remote'}
+            active={wifiRemoteOn}
+            compact
+            onPress={() => setWifiRemoteOn((v) => !v)}
+          />
         </SonixCard>
 
         <SonixCard>

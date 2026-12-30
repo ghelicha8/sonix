@@ -53,6 +53,11 @@ export default function DjStudioScreen() {
   const [xyPos, setXyPos] = useState({ x: 0.72, y: 0.35 });
   const [waveOffset, setWaveOffset] = useState(0);
   const [recordingMix, setRecordingMix] = useState(false);
+  const [stems, setStems] = useState({ vocals: true, drums: true, bass: true, synth: true });
+  const [activeCue, setActiveCue] = useState<number | null>(null);
+  const [vjBattleMode, setVjBattleMode] = useState(false);
+  const [autoMixOn, setAutoMixOn] = useState(false);
+  const [djNotice, setDjNotice] = useState<string | null>(null);
 
   const spinA = useRef(new Animated.Value(0)).current;
   const spinB = useRef(new Animated.Value(0)).current;
@@ -152,10 +157,26 @@ export default function DjStudioScreen() {
     audioEngine.setXyFx(x, y);
   };
 
+  const toggleStem = (key: keyof typeof stems) => {
+    const next = { ...stems, [key]: !stems[key] };
+    setStems(next);
+    audioEngine.setStemLevels(next);
+  };
+
+  const triggerAiMashup = async () => {
+    setCrossfader(50);
+    djAudioEngine.setCrossfader(0.5);
+    if (!deckAPlaying) await toggleDeckA();
+    if (!deckBPlaying) await toggleDeckB();
+    setStems({ vocals: true, drums: true, bass: true, synth: true });
+    audioEngine.setStemLevels({ vocals: true, drums: true, bass: true, synth: true });
+    setDjNotice(`AI Mashup synced "${deckATrack?.title || 'Deck A'}" + "${deckBTrack?.title || 'Deck B'}" at ${bpm} BPM.`);
+  };
+
   return (
     <ModalShell
       title="Sonix DJ Studio"
-      subtitle={`Real 2-Deck Dual Audio • ${bpm} BPM • ${formFactor.targetFps}fps`}
+      subtitle={`2/4-Deck Dual Audio • 4-Stems • ${bpm} BPM • ${formFactor.targetFps}fps`}
     >
       <ScrollView
         keyboardShouldPersistTaps="always"
@@ -164,7 +185,7 @@ export default function DjStudioScreen() {
       >
         <View style={styles.topActions}>
           <SonixButton
-            label={`DJ Academy: ${academyMode ? 'ON' : 'OFF'}`}
+            label={`Academy: ${academyMode ? 'ON' : 'OFF'}`}
             active={academyMode}
             compact
             icon={<StarIcon size={14} color={academyMode ? palette.textOnPrimary : palette.primary} />}
@@ -185,7 +206,33 @@ export default function DjStudioScreen() {
             }}
           />
           <SonixButton
-            label={recordingMix ? 'Recording...' : 'Record Mix'}
+            label="AI Mashup"
+            active
+            compact
+            onPress={() => void triggerAiMashup()}
+          />
+          <SonixButton
+            label="Build-Up -> Drop"
+            compact
+            onPress={() => {
+              audioEngine.triggerDropBuildUp();
+              setDjNotice('Fired live resonant Build-Up -> Drop sweep!');
+            }}
+          />
+          <SonixButton
+            label={vjBattleMode ? 'VJ Battle: ON' : 'VJ Battle'}
+            active={vjBattleMode}
+            compact
+            onPress={() => setVjBattleMode((v) => !v)}
+          />
+          <SonixButton
+            label={autoMixOn ? 'Auto-Mix: ON' : 'AI Auto-Mix'}
+            active={autoMixOn}
+            compact
+            onPress={() => setAutoMixOn((v) => !v)}
+          />
+          <SonixButton
+            label={recordingMix ? 'Recording...' : 'Record Set'}
             active={recordingMix}
             compact
             icon={<RecordDotIcon size={14} color={recordingMix ? palette.textOnPrimary : palette.danger} />}
@@ -193,9 +240,51 @@ export default function DjStudioScreen() {
           />
         </View>
 
+        {djNotice && (
+          <SonixCard style={{ borderColor: palette.primary }}>
+            <Text style={{ color: palette.primary, fontSize: 12, fontWeight: '800' }}>{djNotice}</Text>
+          </SonixCard>
+        )}
+
+        {/* 4-Stem Separation & 8 Hot Cues Strip */}
+        <SonixCard style={{ gap: 8 }}>
+          <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 12 }}>
+            REAL-TIME 4-STEM SEPARATION (VOCALS / DRUMS / BASS / SYNTH)
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {(['vocals', 'drums', 'bass', 'synth'] as const).map((st) => (
+              <SonixButton
+                key={st}
+                label={st.toUpperCase()}
+                active={stems[st]}
+                compact
+                onPress={() => toggleStem(st)}
+                style={{ flex: 1 }}
+              />
+            ))}
+          </View>
+          <Text style={{ color: palette.textMuted, fontWeight: '800', fontSize: 11, marginTop: 2 }}>
+            8 HOT CUES (Tap to Jump)
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((cue) => (
+              <SonixButton
+                key={cue}
+                label={`C${cue}`}
+                active={activeCue === cue}
+                compact
+                onPress={() => {
+                  setActiveCue(cue);
+                  djAudioEngine.scrubJogDelta(cue <= 4 ? 'A' : 'B', cue * 4);
+                }}
+              />
+            ))}
+          </View>
+        </SonixCard>
+
         <SonixCard>
           <Text style={{ color: palette.primary, fontWeight: '800', fontSize: 11, marginBottom: 6 }}>
-            LIVE DUAL WAVEFORMS (DECK A • DECK B)
+            LIVE DUAL WAVEFORMS (DECK A • DECK B){vjBattleMode ? ' • 2-PLAYER VJ BATTLE' : ''}
           </Text>
           <View style={styles.waveRow}>
             {Array.from({ length: 30 }).map((_, i) => {

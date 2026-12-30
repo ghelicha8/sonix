@@ -22,10 +22,20 @@ export type ColorThemeId =
 export type UILanguage = 'en' | 'fa' | 'ar' | 'zh';
 export type ContentLanguage = 'original' | 'en' | 'fa' | 'ar' | 'zh';
 
-export type PlatformSource = 'spotify' | 'youtube' | 'soundcloud' | 'castbox' | 'local' | 'dj-set' | 'time-capsule';
+export type PlatformSource =
+  | 'spotify'
+  | 'youtube'
+  | 'soundcloud'
+  | 'castbox'
+  | 'telegram'
+  | 'instagram'
+  | 'local'
+  | 'dj-set'
+  | 'time-capsule';
 
 export type LibraryFilter =
   | 'offline'
+  | 'telegram'
   | 'favorites'
   | 'all'
   | 'spotify'
@@ -181,7 +191,15 @@ export interface VocabItem {
   translation: string;
   language: ContentLanguage;
   trackTitle: string;
+  timeSec?: number;
   savedAt: string;
+}
+
+export interface AudioBookmark {
+  id: string;
+  trackId: string;
+  timeSec: number;
+  label: string;
 }
 
 export interface QuoteItem {
@@ -269,8 +287,9 @@ export interface SonixSettings {
   hearingHealthGuard: boolean;
   hearingMaxDb: number;
 
-  // Viewport Preview
+  // Viewport Preview & In-App Updates
   previewViewport: PreviewViewportMode;
+  autoCheckUpdates: boolean;
 }
 
 export interface AudioEqState {

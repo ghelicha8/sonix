@@ -28,6 +28,7 @@ import type { Artist, PodcastShow, Track } from '../../src/types';
 
 type SearchFilter =
   | 'all'
+  | 'reels'
   | 'spotify'
   | 'youtube'
   | 'soundcloud'
@@ -38,15 +39,15 @@ type SearchFilter =
   | 'studio';
 
 /**
- * TAB 3 — LIVE 4-PLATFORM OMNISEARCH:
+ * TAB 3 — LIVE 4-PLATFORM OMNISEARCH + INSTAGRAM REELS / TRENDING AUDIO GRABBER:
  * Queries real Spotify/iTunes, YouTube Music (Piped/Invidious/InnerTube), SoundCloud v2,
- * and Castbox/Apple Podcasts directories live. Every artist & podcast row has a real SQLite Follow toggle
- * and every track row has 1-tap Add-to-Playlist (`+`), 15s preview, and Heart.
+ * Castbox/Apple Podcasts, and Instagram Trending / Reels Audio live.
  */
 export default function SearchScreen() {
   const router = useRouter();
   const {
     tracks,
+    instagramTrendingTracks,
     artists,
     favoriteIds,
     playTrack,
@@ -77,17 +78,19 @@ export default function SearchScreen() {
     const activeFilter = overrideFilter ?? filter;
     if (!q) return;
     setSearching(true);
-    setStatusMessage(`Searching Spotify, YouTube Music, SoundCloud & Podcasts for "${q}"...`);
-    const plat: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' =
-      activeFilter === 'spotify'
-        ? 'spotify'
-        : activeFilter === 'youtube' || activeFilter === 'videos'
-          ? 'youtube'
-          : activeFilter === 'soundcloud'
-            ? 'soundcloud'
-            : activeFilter === 'podcasts'
-              ? 'castbox'
-              : 'all';
+    setStatusMessage(`Searching Spotify, YouTube Music, SoundCloud, Reels & Podcasts for "${q}"...`);
+    const plat: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' | 'instagram' =
+      activeFilter === 'reels'
+        ? 'instagram'
+        : activeFilter === 'spotify'
+          ? 'spotify'
+          : activeFilter === 'youtube' || activeFilter === 'videos'
+            ? 'youtube'
+            : activeFilter === 'soundcloud'
+              ? 'soundcloud'
+              : activeFilter === 'podcasts'
+                ? 'castbox'
+                : 'all';
 
     try {
       const res = await runLiveSearch(q, plat);
@@ -107,10 +110,14 @@ export default function SearchScreen() {
 
   const displayedTracks = useMemo(() => {
     const q = query.trim().toLowerCase();
+    if (filter === 'reels' && !q) {
+      return instagramTrendingTracks;
+    }
     const pool = liveTracks.length > 0 && q ? liveTracks : tracks;
 
     return pool.filter((tr) => {
       if (tr.deletedAt || tr.inPrivateVault) return false;
+      if (filter === 'reels' && tr.platform !== 'instagram') return false;
       if (filter === 'spotify' && tr.platform !== 'spotify') return false;
       if (filter === 'youtube' && tr.platform !== 'youtube') return false;
       if (filter === 'soundcloud' && tr.platform !== 'soundcloud') return false;
@@ -134,7 +141,7 @@ export default function SearchScreen() {
         tr.genre.toLowerCase().includes(q)
       );
     });
-  }, [tracks, liveTracks, query, filter]);
+  }, [tracks, instagramTrendingTracks, liveTracks, query, filter]);
 
   const displayedArtists = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -148,17 +155,19 @@ export default function SearchScreen() {
   const handleImportLink = async () => {
     const raw = importUrl.trim();
     if (!raw) return;
-    setStatusMessage('Resolving live metadata & playable stream via oEmbed / RSS...');
+    setStatusMessage('Resolving Instagram Reel / TikTok / YouTube / Spotify / SoundCloud / RSS audio...');
     const resolved = await resolveUniversalMediaLinkLive(raw);
     if (resolved) {
       importTrack(resolved);
-      setStatusMessage(`Resolved & playing "${resolved.title}" (${resolved.platform.toUpperCase()})`);
+      setStatusMessage(`Matched & playing "${resolved.title}" (${resolved.platform.toUpperCase()})`);
       setImportUrl('');
       if (resolved.embedUrl && !resolved.audioUrl) {
         router.push('/player');
       }
     } else {
-      setStatusMessage('Could not resolve that media URL. Paste a valid YouTube, Spotify, SoundCloud, RSS, or MP3 link.');
+      setStatusMessage(
+        'Could not resolve URL. Paste an Instagram Reel, TikTok, YouTube, Spotify, SoundCloud, RSS, or MP3 link.'
+      );
     }
   };
 
@@ -184,6 +193,7 @@ export default function SearchScreen() {
 
   const chips: Array<{ key: SearchFilter; label: string }> = [
     { key: 'all', label: t.search.all },
+    { key: 'reels', label: 'Reels / Trending' },
     { key: 'spotify', label: 'Spotify' },
     { key: 'youtube', label: 'YouTube Music' },
     { key: 'soundcloud', label: 'SoundCloud' },
@@ -270,7 +280,7 @@ export default function SearchScreen() {
         </View>
       </SonixCard>
 
-      {/* Platform & Content Filter Chips (paddingHorizontal: 16 prevents Podcasts clipping) */}
+      {/* Platform & Content Filter Chips */}
       <ScrollView
         horizontal
         keyboardShouldPersistTaps="always"
@@ -283,9 +293,13 @@ export default function SearchScreen() {
             label={c.label}
             active={filter === c.key}
             icon={
-              c.key === 'spotify' || c.key === 'youtube' || c.key === 'soundcloud' || c.key === 'podcasts' ? (
+              c.key === 'reels' ||
+              c.key === 'spotify' ||
+              c.key === 'youtube' ||
+              c.key === 'soundcloud' ||
+              c.key === 'podcasts' ? (
                 <PlatformIcon
-                  platform={c.key === 'podcasts' ? 'castbox' : c.key}
+                  platform={c.key === 'podcasts' ? 'castbox' : c.key === 'reels' ? 'instagram' : c.key}
                   size={13}
                   color={filter === c.key ? palette.textOnPrimary : undefined}
                 />
@@ -299,12 +313,12 @@ export default function SearchScreen() {
         ))}
       </ScrollView>
 
-      {/* Universal Link / RSS / Spotify oEmbed Importer */}
+      {/* Universal Link & Instagram / TikTok Reels Audio Importer */}
       <SonixCard>
         <View style={[styles.titleRow, isRTL && { flexDirection: 'row-reverse' }]}>
           <LinkIcon size={15} color={palette.primary} />
           <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 12.5 }}>
-            {t.search.importLink}
+            Universal Link & Reels Audio Importer
           </Text>
         </View>
         <View style={[styles.importRow, isRTL && { flexDirection: 'row-reverse' }]}>
@@ -312,7 +326,7 @@ export default function SearchScreen() {
             value={importUrl}
             onChangeText={setImportUrl}
             onSubmitEditing={() => void handleImportLink()}
-            placeholder={t.search.importPlaceholder}
+            placeholder="Paste Instagram Reel, TikTok, YouTube, Spotify, SoundCloud or RSS..."
             placeholderTextColor={palette.textMuted}
             style={[
               styles.importInput,
@@ -323,7 +337,7 @@ export default function SearchScreen() {
               },
             ]}
           />
-          <SonixButton label="Import" active compact onPress={() => void handleImportLink()} />
+          <SonixButton label="Grab Audio" active compact onPress={() => void handleImportLink()} />
         </View>
       </SonixCard>
 

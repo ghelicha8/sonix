@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import * as Clipboard from 'expo-clipboard';
+import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   CheckIcon,
@@ -12,6 +13,7 @@ import {
   SonixButton,
   SonixCard,
   SonixPill,
+  SonixSlider,
 } from '../src/components/ui/SonixPrimitives';
 import { useSonixStore } from '../src/state/SonixStore';
 import { useSonixTheme } from '../src/theme/ThemeContext';
@@ -19,6 +21,10 @@ import { useSonixTheme } from '../src/theme/ThemeContext';
 export default function AiSocialScreen() {
   const {
     tracks,
+    followedArtists,
+    playlists,
+    createPlaylist,
+    addTrackToPlaylist,
     playTrack,
     runLiveSearch,
     syncedDevices,
@@ -31,11 +37,35 @@ export default function AiSocialScreen() {
 
   const [prompt, setPrompt] = useState('Midnight cyber drive electronic synth');
   const [aiStatus, setAiStatus] = useState<string | null>(null);
+  const [tripMinutes, setTripMinutes] = useState(35);
+  const [privateSession, setPrivateSession] = useState(false);
+  const [guestMode, setGuestMode] = useState(false);
+  const [cleanOnly, setCleanOnly] = useState(false);
+  const [journalNote, setJournalNote] = useState('');
+  const [journalEntries, setJournalEntries] = useState<Array<{ id: string; text: string; date: string }>>([]);
   const [partyCode] = useState('SNX-9421');
 
-  const generateAiMix = async () => {
-    setAiStatus(`Searching live streams matching "${prompt}"...`);
-    const { tracks: found } = await runLiveSearch(prompt, 'all');
+  const wrappedStats = useMemo(() => {
+    const totalPlays = tracks.reduce((sum, tr) => sum + tr.playCount, 0);
+    const topGenreMap = new Map<string, number>();
+    for (const tr of tracks) {
+      topGenreMap.set(tr.genre, (topGenreMap.get(tr.genre) || 0) + 1);
+    }
+    const topGenre =
+      Array.from(topGenreMap.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Electronic';
+    return {
+      totalPlays,
+      topGenre,
+      followedCount: followedArtists.length,
+      playlistCount: playlists.length,
+    };
+  }, [tracks, followedArtists.length, playlists.length]);
+
+  const generateAiMix = async (overridePrompt?: string) => {
+    const q = (overridePrompt ?? prompt).trim();
+    if (!q) return;
+    setAiStatus(`Searching live streams matching "${q}"...`);
+    const { tracks: found } = await runLiveSearch(q, 'all');
     const match = found.find((t) => Boolean(t.audioUrl)) ?? found[0] ?? tracks[0];
     if (match) {
       playTrack(match);
@@ -45,10 +75,51 @@ export default function AiSocialScreen() {
     }
   };
 
+  const buildTripPlaylist = async () => {
+    const targetSec = tripMinutes * 60;
+    const picked = [];
+    let acc = 0;
+    for (const tr of tracks) {
+      if (tr.deletedAt || tr.inPrivateVault) continue;
+      picked.push(tr);
+      acc += tr.durationSec || 210;
+      if (acc >= targetSec) break;
+    }
+    const pl = await createPlaylist(`Trip Mix (${tripMinutes} min)`, `Auto-sized to ${Math.round(acc / 60)}m`, '#0EA5E9');
+    for (const tr of picked) {
+      await addTrackToPlaylist(tr, pl.id);
+    }
+    setAiStatus(`Created "${pl.name}" (${picked.length} tracks, ~${Math.round(acc / 60)} min) in SQLite.`);
+  };
+
+  const runSmartPlaylistSplitter = async () => {
+    const byPlatform = new Map<string, typeof tracks>();
+    for (const tr of tracks) {
+      if (tr.deletedAt || tr.inPrivateVault) continue;
+      const arr = byPlatform.get(tr.platform) || [];
+      arr.push(tr);
+      byPlatform.set(tr.platform, arr);
+    }
+    let createdCount = 0;
+    for (const [plat, list] of byPlatform.entries()) {
+      if (list.length < 2) continue;
+      const pl = await createPlaylist(`Smart Split: ${plat.toUpperCase()}`, `Auto-split by AI Splitter`, '#8B5CF6');
+      for (const tr of list.slice(0, 12)) {
+        await addTrackToPlaylist(tr, pl.id);
+      }
+      createdCount += 1;
+    }
+    setAiStatus(
+      createdCount > 0
+        ? `AI Smart Splitter created ${createdCount} organized SQLite playlists.`
+        : 'Add more tracks to split across platforms/genres.'
+    );
+  };
+
   return (
     <ModalShell
       title="AI & Social + Android Sync"
-      subtitle="Zero-Server Android Handoff • Live AI DJ • Listening Party"
+      subtitle="Zero-Server Android Handoff • AI DJ • Time Machine • Wrapped"
     >
       <ScrollView
         keyboardShouldPersistTaps="always"
@@ -131,13 +202,27 @@ export default function AiSocialScreen() {
           </View>
         </SonixCard>
 
-        <SonixCard>
+        {/* AI Context Mixes, Music Time Machine, Prompt DJ, Trip Playlist & Smart Splitter */}
+        <SonixCard style={{ gap: 10 }}>
           <View style={styles.secRow}>
             <CpuAiIcon size={16} color={palette.primary} />
             <Text style={{ color: palette.text, fontWeight: '900', fontSize: 14 }}>
-              AI Mood & BPM Live Prompt Mixer
+              AI Prompt DJ, Context Mixes & Music Time Machine
             </Text>
           </View>
+
+          <View style={styles.wrapRow}>
+            {[
+              { label: 'Rainy Focus', q: 'rainy lofi chill acoustic' },
+              { label: 'Night Drive', q: 'synthwave midnight drive' },
+              { label: 'Traffic Calm', q: 'ambient piano calm' },
+              { label: '90s Time Machine', q: '1990s classic hits' },
+              { label: '2000s Throwback', q: '2000s top hits' },
+            ].map((m) => (
+              <SonixPill key={m.label} label={m.label} onPress={() => void generateAiMix(m.q)} />
+            ))}
+          </View>
+
           <TextInput
             value={prompt}
             onChangeText={setPrompt}
@@ -152,24 +237,94 @@ export default function AiSocialScreen() {
               },
             ]}
           />
-          <SonixButton label="Generate Instant AI Mix" active onPress={() => void generateAiMix()} />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <SonixButton label="Generate AI Mix" active compact onPress={() => void generateAiMix()} style={{ flex: 1 }} />
+            <SonixButton label="AI Smart Splitter" compact onPress={() => void runSmartPlaylistSplitter()} style={{ flex: 1 }} />
+          </View>
+
+          <SonixSlider
+            label="Trip Duration Playlist Builder"
+            value={tripMinutes}
+            min={15}
+            max={120}
+            step={5}
+            valueLabel={`${tripMinutes} min`}
+            onChange={(v) => setTripMinutes(Math.round(v))}
+          />
+          <SonixButton label={`Build ${tripMinutes}-Min Trip Playlist`} compact onPress={() => void buildTripPlaylist()} />
+
           {aiStatus && (
-            <Text style={{ color: palette.primary, fontWeight: '700', fontSize: 12, marginTop: 8 }}>
+            <Text style={{ color: palette.primary, fontWeight: '700', fontSize: 12 }}>
               {aiStatus}
             </Text>
           )}
         </SonixCard>
 
-        <SonixCard>
+        {/* Privacy Modes, Live Wrapped DNA, Music Journal & Offline Taste Blend */}
+        <SonixCard style={{ gap: 10 }}>
           <View style={styles.secRow}>
             <LiveRadioIcon size={16} color={palette.accent} />
             <Text style={{ color: palette.text, fontWeight: '900', fontSize: 14 }}>
-              Zero-Latency Listening Party
+              Zero-Server Social, Wrapped DNA & Music Journal
             </Text>
           </View>
-          <Text style={{ color: palette.textMuted, fontSize: 12, marginTop: 4 }}>
-            Room Code: <Text style={{ color: palette.primary, fontWeight: '900' }}>{partyCode}</Text> • 4 listeners synced via local mesh
+          <View style={styles.wrapRow}>
+            <SonixPill label={privateSession ? 'Private Session: ON' : 'Private Session'} active={privateSession} onPress={() => setPrivateSession((v) => !v)} />
+            <SonixPill label={guestMode ? 'Guest Mode: ON' : 'Guest Mode'} active={guestMode} onPress={() => setGuestMode((v) => !v)} />
+            <SonixPill label={cleanOnly ? 'Clean Only: ON' : 'Clean Filter'} active={cleanOnly} onPress={() => setCleanOnly((v) => !v)} />
+          </View>
+
+          <Text style={{ color: palette.textMuted, fontSize: 12, lineHeight: 18 }}>
+            Wrapped DNA: {wrappedStats.totalPlays} plays • Top Genre: {wrappedStats.topGenre} •{' '}
+            {wrappedStats.followedCount} followed artists • {wrappedStats.playlistCount} SQLite playlists{'\n'}
+            Party Jukebox / Multi-Phone Amp Code: <Text style={{ color: palette.primary, fontWeight: '900' }}>{partyCode}</Text>
           </Text>
+
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TextInput
+              value={journalNote}
+              onChangeText={setJournalNote}
+              placeholder="Write a geo-tagged music memory..."
+              placeholderTextColor={palette.textMuted}
+              style={[
+                styles.input,
+                {
+                  flex: 1,
+                  marginVertical: 0,
+                  color: palette.text,
+                  borderColor: palette.border,
+                  backgroundColor: palette.backgroundSecondary,
+                },
+              ]}
+            />
+            <SonixButton
+              label="Log"
+              active
+              compact
+              onPress={() => {
+                if (!journalNote.trim()) return;
+                setJournalEntries((prev) => [
+                  { id: `jn-${Date.now()}`, text: journalNote.trim(), date: new Date().toLocaleDateString() },
+                  ...prev.slice(0, 5),
+                ]);
+                setJournalNote('');
+              }}
+            />
+          </View>
+          {journalEntries.map((j) => (
+            <Text key={j.id} style={{ color: palette.textMuted, fontSize: 11.5 }}>
+              • [{j.date}] {j.text}
+            </Text>
+          ))}
+          <SonixButton
+            label="Copy Offline Taste Blend Code"
+            compact
+            onPress={async () => {
+              const code = `SONIX-BLEND:${wrappedStats.topGenre}:${partyCode}:${tracks.length}`;
+              await Clipboard.setStringAsync(code);
+              setAiStatus(`Copied Offline Taste Blend code (${code}) to share with a friend.`);
+            }}
+          />
         </SonixCard>
       </ScrollView>
     </ModalShell>
@@ -218,7 +373,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 12,
     padding: 10,
-    marginVertical: 10,
+    marginVertical: 4,
     fontSize: 13,
   },
 });

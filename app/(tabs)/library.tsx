@@ -15,6 +15,7 @@ import {
   PlatformIcon,
   PlusCircleIcon,
   ShareWifiIcon,
+  TelegramPlaneIcon,
   TrashIcon,
 } from '../../src/components/icons/MusicalNoteIcons';
 import { SAFE_SCROLL_PADDING_BOTTOM } from '../../src/components/layout/AppShell';
@@ -33,11 +34,10 @@ import type { LibraryFilter, Track } from '../../src/types';
 const COVER_SWATCHES = ['#0EA5E9', '#8B5CF6', '#EC4899', '#10B981', '#F59E0B', '#EF4444'];
 
 /**
- * TAB 5 — LIBRARY SCREEN (100% SQLite-Backed Custom Playlists + Real Android Local Audio Scanner):
- * - Prominent `+ New Playlist` button (persisted in SQLite `playlists` & `playlist_tracks`)
- * - Reorder, Remove, Move, Copy tracks across custom playlists
- * - Real `Scan Device Audio` button (`expo-media-library` `READ_MEDIA_AUDIO`)
- * - Real Permanent Offline Downloads + 4-Way Delete + Keep Forever + Private Vault + 30-Day Trash
+ * TAB 5 — LIBRARY SCREEN:
+ * - SQLite Custom Playlists (`+ New Playlist`, Reorder, Move, Copy, Merge & Diff, Music Time Capsule)
+ * - Real Telegram Music Auto-Detector + Android 11–16 SAF Folder Picker + Direct Open-With/Share Intent
+ * - Real Android Local Audio Scanner + Duplicate Cleaner + Health Audit + `.sonix` Offline Pack Export
  */
 export default function LibraryScreen() {
   const router = useRouter();
@@ -52,6 +52,9 @@ export default function LibraryScreen() {
     deleteTrack4Way,
     restoreFromTrash,
     createPlaylist,
+    createTimeCapsulePlaylist,
+    mergePlaylists,
+    removeDuplicateTracks,
     deletePlaylist,
     removeTrackFromPlaylist,
     reorderPlaylistTrack,
@@ -61,6 +64,10 @@ export default function LibraryScreen() {
     scanLocalDeviceAudio,
     isScanningLocal,
     localScanMessage,
+    scanTelegramMusic,
+    grantTelegramSafFolder,
+    isScanningTelegram,
+    telegramScanMessage,
   } = useSonixStore();
   const { palette, t, isRTL } = useSonixTheme();
 
@@ -68,6 +75,7 @@ export default function LibraryScreen() {
   const [sectionView, setSectionView] = useState<'main' | 'vault' | 'trash'>('main');
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showPowerTools, setShowPowerTools] = useState(false);
   const [newPlTitle, setNewPlTitle] = useState('');
   const [newPlDesc, setNewPlDesc] = useState('');
   const [newPlColor, setNewPlColor] = useState(COVER_SWATCHES[0]);
@@ -83,6 +91,7 @@ export default function LibraryScreen() {
   const filterPills: Array<{ key: LibraryFilter; label: string }> = [
     { key: 'all', label: t.library.allUnified },
     { key: 'offline', label: t.library.offline },
+    { key: 'telegram', label: 'Telegram' },
     { key: 'favorites', label: t.library.favorites },
     { key: 'spotify', label: 'Spotify' },
     { key: 'youtube', label: 'YouTube' },
@@ -106,7 +115,9 @@ export default function LibraryScreen() {
       if (tr.deletedAt || tr.inPrivateVault) return false;
       switch (filter) {
         case 'offline':
-          return tr.offlineDownloaded || tr.platform === 'local';
+          return tr.offlineDownloaded || tr.platform === 'local' || tr.platform === 'telegram';
+        case 'telegram':
+          return tr.platform === 'telegram';
         case 'favorites':
           return favoriteIds.includes(tr.id);
         case 'spotify':
@@ -154,6 +165,18 @@ export default function LibraryScreen() {
     setBanner(msg);
   };
 
+  const handleScanTelegram = async () => {
+    const msg = await scanTelegramMusic();
+    setBanner(msg);
+    setFilter('telegram');
+  };
+
+  const handleSafTelegram = async () => {
+    const msg = await grantTelegramSafFolder();
+    setBanner(msg);
+    setFilter('telegram');
+  };
+
   return (
     <ScrollView
       style={{ flex: 1 }}
@@ -180,6 +203,104 @@ export default function LibraryScreen() {
           style={{ flex: 1 }}
         />
       </View>
+
+      {/* Telegram Music Auto-Detector & Android 11+ SAF Helper */}
+      <View style={[styles.rowGap, isRTL && { flexDirection: 'row-reverse' }]}>
+        <SonixButton
+          label={isScanningTelegram ? 'Scanning Telegram...' : 'Scan Telegram Audio'}
+          compact
+          icon={<TelegramPlaneIcon size={14} color="#229ED9" />}
+          onPress={() => void handleScanTelegram()}
+          style={{ flex: 1 }}
+        />
+        <SonixButton
+          label="Android 11+ Telegram SAF"
+          compact
+          icon={<FolderMusicIcon size={14} color="#229ED9" />}
+          onPress={() => void handleSafTelegram()}
+          style={{ flex: 1 }}
+        />
+        <SonixButton
+          label="Tools"
+          active={showPowerTools}
+          compact
+          onPress={() => setShowPowerTools((v) => !v)}
+        />
+      </View>
+
+      {/* Library Power Tools (Duplicate Cleaner, Health Audit, Time Capsule, Merge, .sonix Pack) */}
+      {showPowerTools && (
+        <SonixCard elevated style={{ borderColor: palette.primary, gap: 8 }}>
+          <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 13 }}>
+            Library Power Tools (Zero-Server SQLite)
+          </Text>
+          <View style={styles.wrapRow}>
+            <SonixButton
+              label="Clean Duplicates"
+              compact
+              onPress={() => {
+                const removed = removeDuplicateTracks();
+                setBanner(
+                  removed > 0
+                    ? `Duplicate Cleaner removed ${removed} duplicate entries.`
+                    : 'Library Health: 0 duplicate tracks found.'
+                );
+              }}
+            />
+            <SonixButton
+              label="Health Audit"
+              compact
+              onPress={() => {
+                const offlineCnt = tracks.filter((x) => x.offlineDownloaded || x.localFileUri).length;
+                const tgCnt = tracks.filter((x) => x.platform === 'telegram').length;
+                const playableCnt = tracks.filter((x) => Boolean(x.audioUrl || x.embedUrl)).length;
+                setBanner(
+                  `Health Audit: ${playableCnt}/${tracks.length} playable • ${offlineCnt} offline • ${tgCnt} Telegram • ${playlists.length} SQLite playlists.`
+                );
+              }}
+            />
+            <SonixButton
+              label="Seal Time Capsule"
+              compact
+              onPress={async () => {
+                const ids = tracks.slice(0, 5).map((x) => x.id);
+                const nextYear = `${new Date().getFullYear() + 1}-01-01`;
+                const cap = await createTimeCapsulePlaylist(`Time Capsule ${nextYear}`, nextYear, ids);
+                setBanner(`Sealed "${cap.name}" (${ids.length} tracks) until ${nextYear}.`);
+              }}
+            />
+            <SonixButton
+              label="Merge Playlists"
+              compact
+              onPress={async () => {
+                if (playlists.length < 2) {
+                  setBanner('Create at least 2 playlists to merge & deduplicate them.');
+                  return;
+                }
+                const merged = await mergePlaylists(
+                  `Merged (${playlists[0].name} + ${playlists[1].name})`,
+                  [playlists[0].id, playlists[1].id]
+                );
+                setBanner(`Created merged playlist "${merged.name}" (${merged.trackIds.length} unique tracks).`);
+              }}
+            />
+            <SonixButton
+              label="Export .sonix Pack"
+              active
+              compact
+              onPress={async () => {
+                const payload = JSON.stringify(
+                  { format: 'sonix-pack-v2.2', exportedAt: new Date().toISOString(), playlists, count: tracks.length },
+                  null,
+                  2
+                );
+                await Clipboard.setStringAsync(payload);
+                setBanner('Copied .sonix Offline Pack backup JSON to clipboard.');
+              }}
+            />
+          </View>
+        </SonixCard>
+      )}
 
       {/* Inline Custom Playlist Creator (Persisted in SQLite) */}
       {showCreateForm && (
@@ -239,7 +360,7 @@ export default function LibraryScreen() {
         </SonixCard>
       )}
 
-      {/* Padded Filter Pills (paddingHorizontal: 16 prevents Podcasts/right clipping) */}
+      {/* Padded Filter Pills (includes dedicated Telegram filter pill) */}
       <ScrollView
         horizontal
         keyboardShouldPersistTaps="always"
@@ -252,6 +373,7 @@ export default function LibraryScreen() {
             label={pill.label}
             active={sectionView === 'main' && !selectedPlaylist && filter === pill.key}
             icon={
+              pill.key === 'telegram' ||
               pill.key === 'spotify' ||
               pill.key === 'youtube' ||
               pill.key === 'soundcloud' ||
@@ -276,6 +398,20 @@ export default function LibraryScreen() {
         ))}
       </ScrollView>
 
+      {filter === 'telegram' && sectionView === 'main' && (
+        <SonixCard style={{ borderColor: '#229ED9', gap: 6 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+            <TelegramPlaneIcon size={16} color="#229ED9" />
+            <Text style={{ color: '#229ED9', fontWeight: '900', fontSize: 13 }}>
+              Telegram & WhatsApp Direct Audio Hub
+            </Text>
+          </View>
+          <Text style={{ color: palette.textMuted, fontSize: 11.5, lineHeight: 17 }}>
+            Scans /Download/Telegram, /Music/Telegram, /Telegram Audio & Android 11–16 SAF private folders. You can also tap "Open With / Share to Sonix" on any music file or voice note in Telegram or WhatsApp for instant playback!
+          </Text>
+        </SonixCard>
+      )}
+
       <View style={[styles.rowGap, isRTL && { flexDirection: 'row-reverse' }]}>
         <SonixPill
           label={t.library.privateVault}
@@ -299,13 +435,13 @@ export default function LibraryScreen() {
         />
       </View>
 
-      {(banner || localScanMessage) && (
+      {(banner || telegramScanMessage || localScanMessage) && (
         <SonixCard style={{ borderColor: palette.primary }}>
           <View style={styles.rowBetween}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
               <CheckIcon size={15} color={palette.primary} />
               <Text style={{ color: palette.primary, fontWeight: '700', fontSize: 12, flex: 1 }}>
-                {banner || localScanMessage}
+                {banner || telegramScanMessage || localScanMessage}
               </Text>
             </View>
             <SonixButton compact icon={<CloseIcon size={13} color={palette.text} />} onPress={() => setBanner(null)} />

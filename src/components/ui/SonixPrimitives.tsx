@@ -102,6 +102,7 @@ export function SonixCard({
 export function SonixButton({
   label,
   onPress,
+  onLongPress,
   active = false,
   compact = false,
   icon,
@@ -111,6 +112,7 @@ export function SonixButton({
 }: {
   label?: string;
   onPress: () => void;
+  onLongPress?: () => void;
   active?: boolean;
   compact?: boolean;
   icon?: React.ReactNode;
@@ -127,6 +129,7 @@ export function SonixButton({
   return (
     <AnimatedPressable
       onPress={onPress}
+      onLongPress={onLongPress}
       haptic
       stopPropagation={stopPropagation}
       style={[
@@ -285,6 +288,7 @@ export function SonixSlider({
   value,
   min = 0,
   max = 100,
+  step,
   onChange,
   label,
   valueLabel,
@@ -292,6 +296,7 @@ export function SonixSlider({
   value: number;
   min?: number;
   max?: number;
+  step?: number;
   onChange: (val: number) => void;
   label?: string;
   valueLabel?: string;
@@ -302,7 +307,9 @@ export function SonixSlider({
 
   const handleTouch = (locX: number) => {
     const ratio = Math.max(0, Math.min(1, locX / Math.max(1, barWidth)));
-    onChange(min + ratio * (max - min));
+    const raw = min + ratio * (max - min);
+    const next = step && step > 0 ? Math.round((raw - min) / step) * step + min : raw;
+    onChange(Math.max(min, Math.min(max, next)));
   };
 
   return (

@@ -4,14 +4,17 @@ import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   CheckIcon,
   ChevronIcon,
+  CloseIcon,
   CpuAiIcon,
   DevicesSyncIcon,
   DjTurntableIcon,
+  DownloadIcon,
   MusicalNoteShieldIcon,
   PaletteIcon,
   PlatformIcon,
   SlidersDspIcon,
   SparklesIcon,
+  UpdateCloudIcon,
   VideoFilmIcon,
 } from '../src/components/icons/MusicalNoteIcons';
 import { ModalShell } from '../src/components/layout/ModalShell';
@@ -24,13 +27,14 @@ import {
   SonixToggle,
 } from '../src/components/ui/SonixPrimitives';
 import { getSpotifyRedirectUri } from '../src/features/aggregator/spotifyClient';
+import { formatBytesMb, getInstalledAppVersion } from '../src/features/updater/githubUpdater';
 import { useSonixStore } from '../src/state/SonixStore';
 import { COLOR_THEME_LIST } from '../src/theme/palettes';
 import { useSonixTheme } from '../src/theme/ThemeContext';
 import { applyWebStyle, getSurfaceTokens, UI_STYLE_LIST } from '../src/theme/uiStyles';
 import type { ContentLanguage, UILanguage } from '../src/types';
 
-type SectionKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+type SectionKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -41,6 +45,14 @@ export default function SettingsScreen() {
     refreshLiveCatalog,
     connectSpotifyPKCE,
     syncSpotifyAccount,
+    updateInfo,
+    checkingUpdate,
+    updateDownloading,
+    updateProgress,
+    updateStatusMsg,
+    checkAppUpdate,
+    installAppUpdate,
+    cancelAppUpdateDownload,
   } = useSonixStore();
   const { palette, uiStyle, t, isRTL, formFactor } = useSonixTheme();
   const [openSections, setOpenSections] = useState<Record<SectionKey, boolean>>({
@@ -50,8 +62,10 @@ export default function SettingsScreen() {
     D: false,
     E: false,
     F: true,
+    G: true,
   });
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const installedVersion = getInstalledAppVersion();
 
   const toggleSec = (key: SectionKey) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -770,6 +784,149 @@ export default function SettingsScreen() {
                   onPress={() => router.push(s.route)}
                 />
               ))}
+            </View>
+          )}
+        </SonixCard>
+
+        {/* G. About & In-App GitHub Auto-Updater (Zero Uninstall / Zero Data Loss) */}
+        <SonixCard style={{ borderColor: updateInfo?.hasUpdate ? palette.primary : palette.border }}>
+          <AnimatedPressable onPress={() => toggleSec('G')} style={styles.secHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 }}>
+              <UpdateCloudIcon size={17} color={palette.primary} />
+              <Text style={[styles.secTitle, { color: palette.primary }]}>
+                G. About & App Updates (GitHub)
+              </Text>
+            </View>
+            <ChevronIcon size={16} color={palette.textMuted} open={openSections.G} />
+          </AnimatedPressable>
+          {openSections.G && (
+            <View style={styles.secBody}>
+              <View style={styles.rowBetween}>
+                <Text style={{ color: palette.textMuted, fontSize: 12.5, fontWeight: '700' }}>
+                  Installed Version
+                </Text>
+                <Text style={{ color: palette.text, fontSize: 13, fontWeight: '900' }}>
+                  v{installedVersion} (Persistent Release Key)
+                </Text>
+              </View>
+
+              <View style={styles.rowBetween}>
+                <Text style={{ color: palette.textMuted, fontSize: 12.5, fontWeight: '700' }}>
+                  Latest on GitHub (ghelicha8/sonix)
+                </Text>
+                <Text
+                  style={{
+                    color: updateInfo?.hasUpdate ? palette.success : palette.primary,
+                    fontSize: 13,
+                    fontWeight: '900',
+                  }}
+                >
+                  {updateInfo ? `${updateInfo.tagName} (${formatBytesMb(updateInfo.apkSizeBytes)})` : 'Not checked yet'}
+                </Text>
+              </View>
+
+              <ToggleRow
+                label="Auto-Check on App Launch"
+                value={settings.autoCheckUpdates}
+                onChange={(v) => updateSettings({ autoCheckUpdates: v })}
+                textColor={palette.text}
+                isRTL={isRTL}
+              />
+
+              {updateStatusMsg && (
+                <Text style={{ color: palette.primary, fontSize: 12, fontWeight: '700', lineHeight: 17 }}>
+                  {updateStatusMsg}
+                </Text>
+              )}
+
+              {updateInfo?.changelog ? (
+                <View
+                  style={{
+                    padding: 10,
+                    borderRadius: 11,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    backgroundColor: palette.backgroundSecondary,
+                    gap: 4,
+                  }}
+                >
+                  <Text style={{ color: palette.text, fontWeight: '900', fontSize: 12 }}>
+                    {updateInfo.releaseTitle} ({updateInfo.publishedAt})
+                  </Text>
+                  <Text style={{ color: palette.textMuted, fontSize: 11.5, lineHeight: 17 }} numberOfLines={6}>
+                    {updateInfo.changelog}
+                  </Text>
+                </View>
+              ) : null}
+
+              {updateDownloading && updateProgress && (
+                <View style={{ gap: 6 }}>
+                  <View style={styles.rowBetween}>
+                    <Text style={{ color: palette.primary, fontWeight: '800', fontSize: 12 }}>
+                      Downloading APK... {updateProgress.percent}%
+                    </Text>
+                    <Text style={{ color: palette.textMuted, fontSize: 11.5, fontWeight: '700' }}>
+                      {formatBytesMb(updateProgress.downloadedBytes)} /{' '}
+                      {formatBytesMb(updateProgress.totalBytes || updateInfo?.apkSizeBytes || 0)}
+                    </Text>
+                  </View>
+                  <View
+                    style={{
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: 'rgba(148,163,184,0.22)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <View
+                      style={{
+                        height: 8,
+                        borderRadius: 4,
+                        width: `${Math.max(3, updateProgress.percent)}%` as unknown as number,
+                        backgroundColor: palette.primary,
+                      }}
+                    />
+                  </View>
+                </View>
+              )}
+
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <SonixButton
+                  label={checkingUpdate ? 'Checking...' : 'Check for Updates'}
+                  active={!updateInfo?.hasUpdate}
+                  compact
+                  icon={<UpdateCloudIcon size={14} color={!updateInfo?.hasUpdate ? palette.textOnPrimary : palette.primary} />}
+                  onPress={() => void checkAppUpdate(false)}
+                  style={{ flex: 1 }}
+                />
+                {updateDownloading ? (
+                  <SonixButton
+                    label="Cancel"
+                    compact
+                    icon={<CloseIcon size={14} color={palette.danger} />}
+                    onPress={cancelAppUpdateDownload}
+                    style={{ flex: 1 }}
+                  />
+                ) : updateInfo?.apkDownloadUrl ? (
+                  <SonixButton
+                    label={updateInfo.hasUpdate ? 'Download & Install' : 'Reinstall Latest'}
+                    active={updateInfo.hasUpdate}
+                    compact
+                    icon={
+                      <DownloadIcon
+                        size={14}
+                        color={updateInfo.hasUpdate ? palette.textOnPrimary : palette.primary}
+                      />
+                    }
+                    onPress={() => void installAppUpdate()}
+                    style={{ flex: 1 }}
+                  />
+                ) : null}
+              </View>
+
+              <Text style={{ color: palette.textMuted, fontSize: 11, lineHeight: 16 }}>
+                In-place updates use a persistent Sonix release signing key (FileProvider + Android Package Installer) so SQLite playlists, followed artists, downloads, and settings stay 100% intact.
+              </Text>
             </View>
           )}
         </SonixCard>

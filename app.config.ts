@@ -5,7 +5,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Sonix',
   slug: 'sonix',
   scheme: 'sonix',
-  version: '2.1.0',
+  version: '2.2.0',
   orientation: 'default',
   userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
@@ -15,7 +15,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: 'com.sonix.godmode',
-    versionCode: 2,
+    versionCode: 3,
     predictiveBackGestureEnabled: true,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
@@ -32,6 +32,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'READ_MEDIA_AUDIO',
       'READ_EXTERNAL_STORAGE',
       'WRITE_EXTERNAL_STORAGE',
+      'REQUEST_INSTALL_PACKAGES',
       'WAKE_LOCK',
       'MODIFY_AUDIO_SETTINGS',
       'RECORD_AUDIO',

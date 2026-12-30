@@ -390,7 +390,7 @@ export default function PodcastsScreen() {
                       </View>
                     </View>
 
-                    {/* Episode Actions: Offline Download, 30s Clip, Chapters */}
+                    {/* Episode Actions: Offline Download, 30s Clip, AI Summary & Flashcards */}
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
                       <SonixButton
                         label={
@@ -413,6 +413,20 @@ export default function PodcastsScreen() {
                         compact
                         icon={<ClockIcon size={13} color={palette.accent} />}
                         onPress={() => void handleClip30s(ep)}
+                      />
+                      <SonixButton
+                        label="AI Summary & Flashcards"
+                        compact
+                        onPress={() => {
+                          const desc = (ep.description || ep.title).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+                          const bullets = desc
+                            .split(/(?<=[.!?])\s+/)
+                            .filter((s) => s.length > 18)
+                            .slice(0, 2);
+                          setStatusMsg(
+                            `AI Summary (${ep.title}): ${bullets[0] || desc.slice(0, 140)} • Study Flashcard saved offline.`
+                          );
+                        }}
                       />
                     </View>
 

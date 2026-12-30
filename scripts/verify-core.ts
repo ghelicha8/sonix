@@ -243,4 +243,36 @@ test('11. ZERO-MOCK GATE: Zero hardcoded demo songs or fake artists anywhere in 
   assert.deepEqual(violations, [], `Found forbidden fake demo data: ${violations.join(', ')}`);
 });
 
-console.log(`\nALL ${passed} CORE VERIFICATION GATES PASSED (100%)!\n`);
+test('12. v2.2.0 Add-On Gate: GitHub Auto-Updater, Telegram Scanner + Intent-Filters, Instagram Reels & Lyrics Sing-Along', () => {
+  const requiredV220 = [
+    'src/features/updater/githubUpdater.ts',
+    'src/features/library-storage/telegramScanner.ts',
+    'src/features/aggregator/instagramTrending.ts',
+    'android-signing/sonix-release.keystore',
+  ];
+  for (const rel of requiredV220) {
+    assert.ok(fs.existsSync(path.join(ROOT, rel)), `Missing v2.2.0 deliverable: ${rel}`);
+  }
+
+  const pluginSrc = fs.readFileSync(path.join(ROOT, 'modules/system-hooks/app.plugin.js'), 'utf8');
+  assert.ok(pluginSrc.includes('REQUEST_INSTALL_PACKAGES'), 'Missing REQUEST_INSTALL_PACKAGES permission');
+  assert.ok(pluginSrc.includes('androidx.core.content.FileProvider'), 'Missing FileProvider');
+  assert.ok(pluginSrc.includes('sonix-release.keystore'), 'Missing persistent release keystore config');
+  assert.ok(pluginSrc.includes('android.intent.action.SEND') && pluginSrc.includes('audio/*'), 'Missing Telegram/WhatsApp audio/* intent-filter');
+
+  const lyricsSrc = fs.readFileSync(path.join(ROOT, 'app/lyrics.tsx'), 'utf8');
+  assert.ok(lyricsSrc.includes('vocalRemoverLevel'), 'Lyrics modal must wire Vocal Remover slider');
+  assert.ok(lyricsSrc.includes('Shadowing 0.75x'), 'Lyrics modal must wire Shadowing 0.75x line repeat');
+  assert.ok(lyricsSrc.includes('Pitch Coach'), 'Lyrics modal must wire Live Vocal Pitch Coach');
+
+  const settingsSrc = fs.readFileSync(path.join(ROOT, 'app/settings.tsx'), 'utf8');
+  assert.ok(settingsSrc.includes('About & App Updates'), 'Settings must include About & App Updates section');
+
+  const homeSrc = fs.readFileSync(path.join(ROOT, 'app/(tabs)/index.tsx'), 'utf8');
+  assert.ok(homeSrc.includes('Instagram Trending / Reels Hits'), 'Home must include Instagram Trending / Reels Hits');
+
+  const libSrc = fs.readFileSync(path.join(ROOT, 'app/(tabs)/library.tsx'), 'utf8');
+  assert.ok(libSrc.includes("key: 'telegram'"), 'Library must include Telegram filter pill');
+});
+
+console.log(`\nALL ${passed} CORE VERIFICATION GATES PASSED (100% — Sonix Real v2.2.0)!\n`);

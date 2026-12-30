@@ -60,6 +60,10 @@ export default function PlayerScreen() {
     toggleFavorite,
     openPlaylistPicker,
     downloadTrackOffline,
+    bookmarks,
+    addBookmark,
+    removeBookmark,
+    reorderQueueTrack,
     settings,
   } = useSonixStore();
   const { palette } = useSonixTheme();
@@ -72,6 +76,8 @@ export default function PlayerScreen() {
     hasEmbed && !currentTrack?.audioUrl ? 'video' : 'audio'
   );
   const [pipActive, setPipActive] = useState(false);
+  const [cinemaAspect, setCinemaAspect] = useState<'16:9' | '21:9' | 'Fill'>('16:9');
+  const [specialMode, setSpecialMode] = useState<'normal' | 'car' | 'standby' | 'pocket'>('normal');
   const [queueOpen, setQueueOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [bars, setBars] = useState<number[]>(Array(28).fill(0.35));
@@ -137,6 +143,7 @@ export default function PlayerScreen() {
   const progressRatio = positionSec / Math.max(1, currentTrack.durationSec);
   const isLiked = favoriteIds.includes(currentTrack.id);
   const queueTracks = tracks.filter((t) => !t.deletedAt && !t.inPrivateVault).slice(0, 15);
+  const trackBookmarks = bookmarks.filter((b) => b.trackId === currentTrack.id);
 
   const handleShare = async () => {
     const shareText = `Listening to "${currentTrack.title}" by ${currentTrack.artistName} on Sonix ${
@@ -156,6 +163,51 @@ export default function PlayerScreen() {
       setTimeout(() => setToast(null), 2000);
     }
   };
+
+  if (specialMode === 'pocket') {
+    return (
+      <ModalShell title="Pocket Touch Lock" subtitle="Accidental touch guard active">
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 16 }}>
+          <TrackCoverArt track={currentTrack} size={130} radius={24} />
+          <Text style={{ color: palette.text, fontSize: 18, fontWeight: '900', textAlign: 'center' }}>
+            {currentTrack.title}
+          </Text>
+          <Text style={{ color: palette.textMuted, fontSize: 12.5, textAlign: 'center' }}>
+            Screen touch controls are locked for pocket / workout carry.
+          </Text>
+          <SonixButton label="Unlock Player" active onPress={() => setSpecialMode('normal')} />
+        </View>
+      </ModalShell>
+    );
+  }
+
+  if (specialMode === 'car' || specialMode === 'standby') {
+    const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return (
+      <ModalShell
+        title={specialMode === 'car' ? 'Car Mode (Android Auto)' : 'StandBy Desk Clock'}
+        subtitle={currentTrack.artistName}
+      >
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 18 }}>
+          {specialMode === 'standby' && (
+            <Text style={{ color: palette.primary, fontSize: 54, fontWeight: '900', letterSpacing: 2 }}>
+              {nowTime}
+            </Text>
+          )}
+          <TrackCoverArt track={currentTrack} size={specialMode === 'car' ? 160 : 120} radius={24} />
+          <Text style={{ color: palette.text, fontSize: 22, fontWeight: '900', textAlign: 'center' }} numberOfLines={2}>
+            {currentTrack.title}
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}>
+            <SonixButton label="Prev" onPress={prevTrack} />
+            <SonixButton label={isPlaying ? 'Pause' : 'Play'} active onPress={togglePlayPause} />
+            <SonixButton label="Next" onPress={nextTrack} />
+          </View>
+          <SonixButton label="Exit Mode" compact onPress={() => setSpecialMode('normal')} />
+        </View>
+      </ModalShell>
+    );
+  }
 
   return (
     <ModalShell
@@ -208,13 +260,26 @@ export default function PlayerScreen() {
         {/* Centerpiece: Official YouTube / SoundCloud / Spotify Embed OR High-Res Cover Art */}
         {mode === 'video' && hasEmbed ? (
           <SonixCard elevated style={{ padding: 8 }}>
-            <EmbeddedPlatformPlayer track={currentTrack} autoplay={isPlaying} height={230} />
-            <View style={[styles.rowBetween, { marginTop: 10, gap: 8 }]}>
-              <Text style={{ color: palette.textMuted, fontSize: 11.5, flex: 1 }} numberOfLines={1}>
-                Official Artist Revenue Mode • {settings.pipDataSaverQuality}
+            <EmbeddedPlatformPlayer
+              track={currentTrack}
+              autoplay={isPlaying}
+              height={cinemaAspect === '21:9' ? 175 : cinemaAspect === 'Fill' ? 275 : 230}
+            />
+            <View style={[styles.rowBetween, { marginTop: 10, gap: 6, flexWrap: 'wrap' }]}>
+              <Text style={{ color: palette.textMuted, fontSize: 11, flex: 1 }} numberOfLines={1}>
+                Official Artist Revenue • {settings.pipDataSaverQuality}
               </Text>
+              {(['16:9', '21:9', 'Fill'] as const).map((ratio) => (
+                <SonixButton
+                  key={ratio}
+                  label={ratio}
+                  active={cinemaAspect === ratio}
+                  compact
+                  onPress={() => setCinemaAspect(ratio)}
+                />
+              ))}
               <SonixButton
-                label={pipActive ? 'PiP Active' : 'Enter PiP'}
+                label={pipActive ? 'PiP ON' : 'PiP'}
                 active={pipActive}
                 compact
                 onPress={() => setPipActive((p) => !p)}
@@ -356,7 +421,7 @@ export default function PlayerScreen() {
           </AnimatedPressable>
         </View>
 
-        {/* Quick Seek (-5s / +5s) + Primary Player Actions: Lyrics | Queue | Download | Share */}
+        {/* Quick Seek (-5s / +5s) + Primary Player Actions: Lyrics | Queue | Bookmark | Save | Share */}
         <View style={styles.actionGrid}>
           <SonixButton label="-5s" compact onPress={() => seekTo(positionSec - 5)} />
           <SonixButton
@@ -372,6 +437,15 @@ export default function PlayerScreen() {
             compact
             icon={<QueueListIcon size={15} color={queueOpen ? palette.textOnPrimary : palette.primary} />}
             onPress={() => setQueueOpen((q) => !q)}
+          />
+          <SonixButton
+            label="+ Bookmark"
+            compact
+            onPress={() => {
+              addBookmark();
+              setToast(`Saved timestamp bookmark at ${fmt(positionSec)}.`);
+              setTimeout(() => setToast(null), 1800);
+            }}
           />
           <SonixButton
             label={currentTrack.offlineDownloaded ? 'Saved' : 'Save'}
@@ -398,7 +472,27 @@ export default function PlayerScreen() {
           <SonixButton label="+5s" compact onPress={() => seekTo(positionSec + 5)} />
         </View>
 
-        {/* Collapsible Live Up-Next Queue */}
+        {/* Saved Timestamp Bookmarks for Current Track */}
+        {trackBookmarks.length > 0 && (
+          <SonixCard style={{ gap: 8 }}>
+            <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 12 }}>
+              Timestamp Bookmarks ({trackBookmarks.length})
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {trackBookmarks.map((bm) => (
+                <SonixButton
+                  key={bm.id}
+                  label={`${bm.label}`}
+                  compact
+                  onPress={() => seekTo(bm.timeSec)}
+                  onLongPress={() => removeBookmark(bm.id)}
+                />
+              ))}
+            </View>
+          </SonixCard>
+        )}
+
+        {/* Collapsible Live Up-Next Queue with Reorder (Up / Dn) */}
         {queueOpen && (
           <SonixCard style={{ borderColor: palette.primary, gap: 8 }}>
             <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 13 }}>
@@ -407,9 +501,8 @@ export default function PlayerScreen() {
             {queueTracks.map((tr) => {
               const isCur = tr.id === currentTrack.id;
               return (
-                <AnimatedPressable
+                <View
                   key={tr.id}
-                  onPress={() => playTrack(tr)}
                   style={[
                     styles.queueRow,
                     {
@@ -418,23 +511,33 @@ export default function PlayerScreen() {
                     },
                   ]}
                 >
-                  <TrackCoverArt track={tr} size={36} radius={8} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={{ color: isCur ? palette.primary : palette.text, fontWeight: '800', fontSize: 12.5 }} numberOfLines={1}>
-                      {tr.title}
-                    </Text>
-                    <Text style={{ color: palette.textMuted, fontSize: 11 }} numberOfLines={1}>
-                      {tr.artistName} • {tr.platform.toUpperCase()}
-                    </Text>
-                  </View>
-                </AnimatedPressable>
+                  <AnimatedPressable
+                    onPress={() => playTrack(tr)}
+                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 }}
+                  >
+                    <TrackCoverArt track={tr} size={36} radius={8} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ color: isCur ? palette.primary : palette.text, fontWeight: '800', fontSize: 12.5 }} numberOfLines={1}>
+                        {tr.title}
+                      </Text>
+                      <Text style={{ color: palette.textMuted, fontSize: 11 }} numberOfLines={1}>
+                        {tr.artistName} • {tr.platform.toUpperCase()}
+                      </Text>
+                    </View>
+                  </AnimatedPressable>
+                  <SonixButton label="Up" compact onPress={() => reorderQueueTrack(tr.id, 'up')} />
+                  <SonixButton label="Dn" compact onPress={() => reorderQueueTrack(tr.id, 'down')} />
+                </View>
               );
             })}
           </SonixCard>
         )}
 
-        {/* Dedicated Studio Shortcuts */}
+        {/* Car Mode, StandBy Desk, Pocket Lock & Dedicated Studio Shortcuts */}
         <View style={styles.studioBar}>
+          <SonixButton label="Car Mode" compact onPress={() => setSpecialMode('car')} />
+          <SonixButton label="StandBy" compact onPress={() => setSpecialMode('standby')} />
+          <SonixButton label="Pocket Lock" compact onPress={() => setSpecialMode('pocket')} />
           <SonixButton
             label="Audio Lab"
             compact

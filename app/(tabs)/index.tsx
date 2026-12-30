@@ -5,6 +5,7 @@ import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View } from 're
 import {
   DjTurntableIcon,
   FlameChartIcon,
+  InstagramReelIcon,
   MicIcon,
   MusicalNoteIcon,
   PinIcon,
@@ -13,6 +14,7 @@ import {
   PlusCircleIcon,
   RefreshIcon,
   StarIcon,
+  UpdateCloudIcon,
 } from '../../src/components/icons/MusicalNoteIcons';
 import { SAFE_SCROLL_PADDING_BOTTOM } from '../../src/components/layout/AppShell';
 import { AnimatedPressable } from '../../src/components/ui/AnimatedPressable';
@@ -28,13 +30,14 @@ import { useSonixTheme } from '../../src/theme/ThemeContext';
 
 /**
  * HOME SCREEN — 100% REAL LIVE DATA (ZERO MOCKS):
- * Live 4-Platform Mixes, Live Recommended Artists, Live Chart, New Releases,
- * Pinned Items, DJ Studio & Hum Recorder launch pills, and 1-tap Add-to-Playlist on every track.
+ * Subtle GitHub Update Banner, Live 4-Platform Mixes, Live Instagram Trending / Reels Hits,
+ * Live Recommended Artists, Live Chart, New Releases, Pinned Items, and 1-tap Add-to-Playlist.
  */
 export default function HomeScreen() {
   const router = useRouter();
   const {
     tracks,
+    instagramTrendingTracks,
     artists,
     playlists,
     pinnedIds,
@@ -45,6 +48,8 @@ export default function HomeScreen() {
     currentTrack,
     liveCatalogStatus,
     refreshLiveCatalog,
+    refreshInstagramTrending,
+    updateInfo,
   } = useSonixStore();
   const { palette, t, isRTL } = useSonixTheme();
 
@@ -110,6 +115,29 @@ export default function HomeScreen() {
       ]}
       showsVerticalScrollIndicator={false}
     >
+      {/* Subtle In-App GitHub Update Available Banner */}
+      {updateInfo?.hasUpdate && (
+        <SonixCard
+          onPress={() => router.push('/settings')}
+          style={{ borderColor: palette.primary, borderWidth: 1.4, paddingVertical: 10 }}
+        >
+          <View style={[styles.rowBetween, isRTL && { flexDirection: 'row-reverse' }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1 }}>
+              <UpdateCloudIcon size={18} color={palette.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 12.5 }}>
+                  Sonix {updateInfo.tagName} Available (In-Place Update)
+                </Text>
+                <Text style={{ color: palette.textMuted, fontSize: 11 }} numberOfLines={1}>
+                  Tap to download & install without uninstalling or losing playlists
+                </Text>
+              </View>
+            </View>
+            <SonixButton label="Update" active compact onPress={() => router.push('/settings')} />
+          </View>
+        </SonixCard>
+      )}
+
       {/* Compact Studio Launch Pills */}
       <View style={[styles.launchRow, isRTL && { flexDirection: 'row-reverse' }]}>
         <SonixPill
@@ -125,6 +153,76 @@ export default function HomeScreen() {
           onPress={() => router.push('/utilities')}
           style={{ flex: 1 }}
         />
+      </View>
+
+      {/* Instagram Trending / Reels Hits Live Carousel */}
+      <View style={styles.section}>
+        <View style={[styles.rowBetween, isRTL && { flexDirection: 'row-reverse' }]}>
+          <View style={[styles.secTitleRow, isRTL && { flexDirection: 'row-reverse' }]}>
+            <InstagramReelIcon size={16} color="#EC4899" />
+            <Text style={[styles.sectionTitle, { color: palette.text }]}>
+              Instagram Trending / Reels Hits
+            </Text>
+          </View>
+          <SonixButton
+            compact
+            icon={<RefreshIcon size={13} color="#EC4899" />}
+            onPress={() => void refreshInstagramTrending()}
+          />
+        </View>
+        {instagramTrendingTracks.length === 0 ? (
+          <SonixCard>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <ActivityIndicator size="small" color="#EC4899" />
+              <Text style={{ color: palette.textMuted, fontSize: 12 }}>
+                Loading live Instagram Reels viral charts & audio streams...
+              </Text>
+            </View>
+          </SonixCard>
+        ) : (
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="always"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.hRow}
+          >
+            {instagramTrendingTracks.slice(0, 10).map((tr) => (
+              <SonixCard
+                key={tr.id}
+                onPress={() => {
+                  playTrack(tr);
+                  if (tr.embedUrl && !tr.audioUrl) router.push('/player');
+                }}
+                style={{ width: 158, padding: 10, gap: 6 }}
+              >
+                <TrackCoverArt track={tr} size={136} radius={12} />
+                <Text
+                  style={{
+                    color: currentTrack?.id === tr.id ? palette.primary : palette.text,
+                    fontWeight: '800',
+                    fontSize: 12.5,
+                  }}
+                  numberOfLines={1}
+                >
+                  {tr.title}
+                </Text>
+                <View style={styles.rowBetween}>
+                  <Text style={{ color: palette.textMuted, fontSize: 11, flex: 1 }} numberOfLines={1}>
+                    {tr.artistName}
+                  </Text>
+                  <AnimatedPressable
+                    onPress={() => openPlaylistPicker(tr)}
+                    stopPropagation
+                    style={{ padding: 3 }}
+                    accessibilityLabel="Add to Playlist"
+                  >
+                    <PlusCircleIcon size={16} color="#EC4899" />
+                  </AnimatedPressable>
+                </View>
+              </SonixCard>
+            ))}
+          </ScrollView>
+        )}
       </View>
 
       {/* Pinned Items (Max 5) */}
