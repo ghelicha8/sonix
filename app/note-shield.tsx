@@ -1,3 +1,4 @@
+import * as Clipboard from 'expo-clipboard';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -83,14 +84,12 @@ export default function NoteShieldScreen() {
   };
 
   const handleCopyText = async (text: string, label: string) => {
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(text);
-      } catch {
-        // ignore clipboard permissions error
-      }
+    try {
+      await Clipboard.setStringAsync(text);
+    } catch {
+      // ignore clipboard errors
     }
-    showBanner(`Copied ${label}`);
+    showBanner(`Copied ${label} to clipboard.`);
   };
 
   const handleImportCustom = async () => {
@@ -122,19 +121,28 @@ export default function NoteShieldScreen() {
   };
 
   const shieldColor = noteShieldConnected ? palette.success : palette.danger;
-  const protocols: ProtoFilter[] = ['ALL', 'VLESS', 'VMess', 'Trojan', 'Shadowsocks', 'Hysteria2'];
+  const protocols: ProtoFilter[] = [
+    'ALL',
+    'VLESS',
+    'VMess',
+    'Trojan',
+    'Shadowsocks',
+    'Hysteria2',
+    'SOCKS5',
+    'HTTP',
+    'MTProto',
+  ];
 
   return (
     <ModalShell
       title="Musical Note Shield"
-      subtitle={`${noteShieldNodes.length} Live Relays • ${noteShieldSourceMode === 'live-github' ? 'LIVE GITHUB FEEDS' : 'OFFLINE CACHE'}`}
+      subtitle={`${noteShieldNodes.length} Live Relays • ${noteShieldSourceMode === 'live-github' ? 'LIVE GITHUB FEEDS' : 'SYNCING'}`}
     >
       <ScrollView
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
-        {/* Hero Radar Emblem + 3D Crystal Logo */}
         <SonixCard elevated style={styles.heroCard}>
           <View style={styles.radarStage}>
             <Animated.View
@@ -167,7 +175,7 @@ export default function NoteShieldScreen() {
           <Text style={{ color: palette.textMuted, fontSize: 12, textAlign: 'center', marginTop: 3 }}>
             {activeNode
               ? `[${activeNode.country}] ${activeNode.name} • ${activeNode.protocol} • ${activeNode.pingMs}ms`
-              : 'No active relay selected'}
+              : 'Syncing live GitHub proxy configs...'}
           </Text>
 
           <View style={styles.heroBtnRow}>
@@ -188,13 +196,13 @@ export default function NoteShieldScreen() {
           <View style={styles.metaStrip}>
             <SonixPill label={`SHA-256 Dedup: -${noteShieldDuplicatesRemoved}`} />
             <SonixPill
-              label={noteShieldScanning ? 'Scanning Ping...' : 'Sync Live Feeds'}
+              label={noteShieldScanning ? 'Probing Ping...' : 'Sync GitHub'}
               active={noteShieldScanning}
               icon={<RefreshIcon size={13} color={noteShieldScanning ? palette.textOnPrimary : palette.primary} />}
               onPress={() => void refreshNoteShield()}
             />
             <SonixPill
-              label="Copy All Sub"
+              label="Copy All Healthy"
               icon={<CopyIcon size={13} color={palette.primary} />}
               onPress={() =>
                 void handleCopyText(
@@ -206,16 +214,16 @@ export default function NoteShieldScreen() {
           </View>
 
           <Text style={{ color: palette.textMuted, fontSize: 10.5, textAlign: 'center', marginTop: 8 }}>
-            Sources: {noteShieldFetchedSources.join(' • ') || 'GitHub Live Feeds'} • Synced: {noteShieldLastSynced}
+            Sources: {noteShieldFetchedSources.join(' • ') || 'amirmahdi73/proxy-migration + GitHub failover'} • Synced: {noteShieldLastSynced}
           </Text>
         </SonixCard>
 
-        {/* Custom Subscription URL / Raw VLESS-VMess-Trojan-SS Importer */}
+        {/* Custom Subscription URL / Raw Config Importer */}
         <SonixCard>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
             <LinkIcon size={15} color={palette.primary} />
-            <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 12.5 }}>
-              Add Subscription URL or Raw Proxy URI (VLESS / VMess / Trojan / SS / Hysteria2)
+            <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 12.5, flex: 1 }}>
+              Import Subscription URL or Raw Proxy URI (VLESS / VMess / Trojan / SS / SOCKS5 / MTProto)
             </Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
@@ -223,7 +231,7 @@ export default function NoteShieldScreen() {
               value={customInput}
               onChangeText={setCustomInput}
               onSubmitEditing={() => void handleImportCustom()}
-              placeholder="Paste https://... subscription or vless:// / vmess:// / trojan://..."
+              placeholder="Paste https://... subscription or vless:// / trojan:// / tg://proxy..."
               placeholderTextColor={palette.textMuted}
               style={[
                 styles.input,
@@ -267,13 +275,23 @@ export default function NoteShieldScreen() {
                 compact
                 onPress={() => void handleOpenInAndroidClient(qrNode, 'hiddify')}
               />
+              <SonixButton
+                label="Open in sing-box"
+                compact
+                onPress={() => void handleOpenInAndroidClient(qrNode, 'sing-box')}
+              />
               <SonixButton label="Close QR" compact onPress={() => setQrNode(null)} />
             </View>
           </SonixCard>
         )}
 
         {/* Protocol Filter Pills */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+        <ScrollView
+          horizontal
+          keyboardShouldPersistTaps="always"
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}
+        >
           {protocols.map((p) => (
             <SonixPill
               key={p}
@@ -287,15 +305,15 @@ export default function NoteShieldScreen() {
         {/* Verified Relay Servers List */}
         <View style={{ gap: 10 }}>
           <Text style={{ color: palette.text, fontWeight: '900', fontSize: 15 }}>
-            Verified Relays ({filteredNodes.length}) — Sorted by Lowest Ping
+            Live Verified Relays ({filteredNodes.length}) — Sorted by Measured Ping
           </Text>
           {filteredNodes.map((node) => {
             const globalIndex = noteShieldNodes.findIndex((item) => item.id === node.id);
             const isSelected = globalIndex === activeNodeIndex;
             const pingColor =
-              node.pingMs < 65
+              node.pingMs < 85
                 ? palette.success
-                : node.pingMs < 115
+                : node.pingMs < 180
                   ? palette.warning
                   : palette.danger;
 
@@ -314,7 +332,10 @@ export default function NoteShieldScreen() {
                       <View
                         style={[
                           styles.countryTag,
-                          { backgroundColor: isSelected ? palette.primary : palette.surfaceElevated, borderColor: palette.border },
+                          {
+                            backgroundColor: isSelected ? palette.primary : palette.surfaceElevated,
+                            borderColor: palette.border,
+                          },
                         ]}
                       >
                         <Text

@@ -5,6 +5,7 @@ export interface TranslationDictionary {
     home: string;
     artists: string;
     search: string;
+    podcasts: string;
     lyrics: string;
     library: string;
   };
@@ -106,6 +107,7 @@ export const TRANSLATIONS: Record<UILanguage, TranslationDictionary> = {
       home: 'Home',
       artists: 'Artists',
       search: 'Search',
+      podcasts: 'Podcasts',
       lyrics: 'Lyrics',
       library: 'Library',
     },
@@ -205,6 +207,7 @@ export const TRANSLATIONS: Record<UILanguage, TranslationDictionary> = {
       home: 'خانه',
       artists: 'آرتیست‌ها',
       search: 'جستجو',
+      podcasts: 'پادکست‌ها',
       lyrics: 'متن آهنگ',
       library: 'کتابخانه',
     },
@@ -304,6 +307,7 @@ export const TRANSLATIONS: Record<UILanguage, TranslationDictionary> = {
       home: 'الرئيسية',
       artists: 'الفنانون',
       search: 'بحث',
+      podcasts: 'البودكاست',
       lyrics: 'الكلمات',
       library: 'المكتبة',
     },
@@ -403,6 +407,7 @@ export const TRANSLATIONS: Record<UILanguage, TranslationDictionary> = {
       home: '首页',
       artists: '艺人',
       search: '搜索',
+      podcasts: '播客',
       lyrics: '歌词',
       library: '音乐库',
     },

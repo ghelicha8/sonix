@@ -86,14 +86,20 @@ export interface Track {
   coverColors: [string, string, string];
   coverImage?: string;
   youtubeId?: string;
+  channelId?: string;
   spotifyId?: string;
   soundcloudUrl?: string;
+  soundcloudTrackId?: string;
   embedUrl?: string;
   externalUrl?: string;
   audioUrl?: string;
+  videoStreamUrl?: string;
+  localFileUri?: string;
   feedUrl?: string;
-  synthScale?: number[];
+  description?: string;
+  chapters?: Array<{ title: string; timeSec: number }>;
   offlineDownloaded: boolean;
+  downloadProgress?: number;
   keepForever: boolean;
   inPrivateVault: boolean;
   deletedAt?: number | null;
@@ -106,6 +112,20 @@ export interface Track {
   lyricsLoadedFromApi?: boolean;
 }
 
+export interface PodcastShow {
+  id: string;
+  title: string;
+  author: string;
+  artworkUrl?: string;
+  feedUrl: string;
+  genre: string;
+  trackCount: number;
+  description?: string;
+  subscribed: boolean;
+  subscribedAt?: string;
+  coverColors: [string, string, string];
+}
+
 export interface Artist {
   id: string;
   name: string;
@@ -113,11 +133,15 @@ export interface Artist {
   isPodcastCreator: boolean;
   platformPrimary: PlatformSource;
   avatarColors: [string, string];
+  avatarImage?: string;
   initials: string;
   bio: string;
   monthlyListeners: string;
   region: string;
   followed: boolean;
+  channelId?: string;
+  spotifyArtistId?: string;
+  feedUrl?: string;
   dnaGenres: { label: string; weight: number }[];
   liveEvents: { id: string; city: string; date: string; venue: string; liveNow?: boolean }[];
   fanCovers: { id: string; creator: string; title: string; likes: number; duration: string }[];
@@ -132,10 +156,13 @@ export interface Playlist {
   id: string;
   name: string;
   description: string;
+  coverColor?: string;
+  coverImage?: string;
   trackIds: string[];
   isTimeCapsule?: boolean;
   unlockDate?: string;
   pinned?: boolean;
+  createdAt?: string;
 }
 
 export interface NotificationItem {
@@ -169,7 +196,7 @@ export interface NoteShieldNode {
   id: string;
   hash: string;
   name: string;
-  protocol: 'VLESS' | 'VMess' | 'Trojan' | 'Shadowsocks' | 'Hysteria2' | 'WireGuard';
+  protocol: 'VLESS' | 'VMess' | 'Trojan' | 'Shadowsocks' | 'Hysteria2' | 'WireGuard' | 'SOCKS5' | 'HTTP' | 'MTProto';
   host: string;
   port: number;
   country: string;
@@ -178,6 +205,8 @@ export interface NoteShieldNode {
   sourceFile: string;
   verified: boolean;
 }
+
+export type RepeatMode = 'off' | 'all' | 'one';
 
 export interface SubtitleSettings {
   fontFamily: 'System' | 'Serif' | 'Monospace';
@@ -215,6 +244,7 @@ export interface SonixSettings {
     soundcloud: boolean;
     castbox: boolean;
   };
+  spotifyClientId: string;
   spotifyAccessToken: string;
   customProxySubUrl: string;
   customPodcastRssUrl: string;

@@ -1,3 +1,4 @@
+import * as Sharing from 'expo-sharing';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
@@ -8,6 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { captureRef } from 'react-native-view-shot';
 import {
   CassetteIcon,
   CheckIcon,
@@ -44,6 +46,7 @@ export default function StoryMakerScreen() {
   const [recordingClip, setRecordingClip] = useState(false);
 
   const spin = useRef(new Animated.Value(0)).current;
+  const storyViewRef = useRef<React.ComponentRef<typeof View>>(null);
 
   useEffect(() => {
     if (settings.batterySaverMode) return;
@@ -60,12 +63,12 @@ export default function StoryMakerScreen() {
     return () => loop.stop();
   }, [settings.batterySaverMode, spin]);
 
-  const activeLineObj = currentTrack.lyrics[selectedLineIdx] ?? currentTrack.lyrics[0];
+  const activeLineObj = currentTrack?.lyrics[selectedLineIdx] ?? currentTrack?.lyrics[0];
   const activeLyric = activeLineObj
     ? settings.contentLanguage === 'original'
       ? activeLineObj.original
       : activeLineObj[settings.contentLanguage] || activeLineObj.original
-    : currentTrack.title;
+    : currentTrack?.title || 'Sonix Live Audio';
 
   const triggerDownload = (url: string, filename: string) => {
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -78,7 +81,38 @@ export default function StoryMakerScreen() {
     }
   };
 
-  const handleExportPng = (transparentBg: boolean) => {
+  const handleExportPng = async (transparentBg: boolean) => {
+    if (!currentTrack) {
+      setExportStatus('Play any live track first to export a Story or Sticker.');
+      return;
+    }
+
+    if (Platform.OS !== 'web' && storyViewRef.current) {
+      try {
+        const uri = await captureRef(storyViewRef as never, {
+          format: 'png',
+          quality: 1.0,
+          result: 'tmpfile',
+        });
+        const canShare = await Sharing.isAvailableAsync();
+        if (canShare) {
+          await Sharing.shareAsync(uri, {
+            mimeType: 'image/png',
+            dialogTitle: transparentBg ? 'Share Sonix Sticker PNG' : 'Share Sonix Story PNG',
+          });
+        }
+        setExportStatus(
+          `Captured high-res PNG (${transparentBg ? 'Sticker' : 'Story Card'}) via react-native-view-shot & opened Share Sheet.`
+        );
+        return;
+      } catch (err) {
+        setExportStatus(
+          `Native capture fallback: ${err instanceof Error ? err.message : 'Unable to capture view'}`
+        );
+        return;
+      }
+    }
+
     const dataUrl = exportStoryAsPngDataUrl({
       track: currentTrack,
       lyricLine: activeLyric,
@@ -92,16 +126,15 @@ export default function StoryMakerScreen() {
         `sonix-${transparentBg ? 'sticker' : 'story'}-${currentTrack.id}.png`
       );
       setExportStatus(
-        `Exported Canvas PNG (${transparentBg ? 'Transparent Sticker 720x720' : 'Story Card 720x1280'}) stamped with Sonix • God-Mode + QR.`
+        `Exported PNG (${transparentBg ? 'Transparent Sticker 720x720' : 'Story Card 720x1280'}) stamped with 3D Sonix Logo + QR.`
       );
-    } else {
-      setExportStatus('Prepared Story PNG export bundle for native MediaStore.');
     }
   };
 
   const handleExportVideo = async () => {
+    if (!currentTrack) return;
     setRecordingClip(true);
-    setExportStatus('Rendering animated spinning Story/Reel clip via MediaRecorder...');
+    setExportStatus('Rendering animated spinning Story/Reel clip...');
     const blobUrl = await exportAnimatedReelWebM(
       {
         track: currentTrack,
@@ -115,9 +148,9 @@ export default function StoryMakerScreen() {
     setRecordingClip(false);
     if (blobUrl) {
       triggerDownload(blobUrl, `sonix-reel-${currentTrack.id}.webm`);
-      setExportStatus('Exported animated Reel clip (.webm) stamped with Sonix • God-Mode + QR.');
+      setExportStatus('Exported animated Reel clip (.webm) stamped with Sonix Logo + QR.');
     } else {
-      setExportStatus('MediaRecorder unavailable in this runtime — PNG Story export ready.');
+      await handleExportPng(false);
     }
   };
 
@@ -128,14 +161,21 @@ export default function StoryMakerScreen() {
     { id: 'transparent-sticker', label: 'Transparent Sticker', icon: (c) => <SparklesIcon size={14} color={c} /> },
   ];
 
+  const accentColor = currentTrack?.coverColors[0] || palette.primary;
+
   return (
-    <ModalShell title="Story / Reel Studio" subtitle="Canvas PNG Sticker & MediaRecorder Reel Exporter">
+    <ModalShell title="Story / Reel Studio" subtitle="High-Res PNG Sticker & Native Share Exporter">
       <ScrollView
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hRow}>
+        <ScrollView
+          horizontal
+          keyboardShouldPersistTaps="always"
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.hRow}
+        >
           {templates.map((item) => (
             <SonixPill
               key={item.id}
@@ -147,13 +187,55 @@ export default function StoryMakerScreen() {
           ))}
         </ScrollView>
 
-        <SonixCard elevated style={styles.previewStage}>
-          <View style={styles.centerPiece}>
-            {template === 'cassette' ? (
-              <View style={[styles.cassetteShell, { borderColor: palette.primary }]}>
+        <View
+          ref={storyViewRef}
+          collapsable={false}
+          style={{
+            backgroundColor: template === 'transparent-sticker' ? 'transparent' : palette.backgroundSecondary,
+            borderRadius: 22,
+          }}
+        >
+          <SonixCard elevated style={styles.previewStage}>
+            <View style={styles.centerPiece}>
+              {template === 'cassette' ? (
+                <View style={[styles.cassetteShell, { borderColor: palette.primary }]}>
+                  <Animated.View
+                    style={[
+                      styles.spool,
+                      {
+                        borderColor: palette.primary,
+                        transform: [
+                          {
+                            rotate: spin.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: ['0deg', '360deg'],
+                            }),
+                          },
+                        ],
+                      },
+                    ]}
+                  />
+                  <Animated.View
+                    style={[
+                      styles.spool,
+                      {
+                        borderColor: palette.accent,
+                        transform: [
+                          {
+                            rotate: spin.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: ['0deg', '360deg'],
+                            }),
+                          },
+                        ],
+                      },
+                    ]}
+                  />
+                </View>
+              ) : (
                 <Animated.View
                   style={[
-                    styles.spool,
+                    styles.vinylBig,
                     {
                       borderColor: palette.primary,
                       transform: [
@@ -166,85 +248,52 @@ export default function StoryMakerScreen() {
                       ],
                     },
                   ]}
-                />
-                <Animated.View
-                  style={[
-                    styles.spool,
-                    {
-                      borderColor: palette.accent,
-                      transform: [
-                        {
-                          rotate: spin.interpolate({
-                            inputRange: [0, 1],
-                            outputRange: ['0deg', '360deg'],
-                          }),
-                        },
-                      ],
-                    },
-                  ]}
-                />
-              </View>
-            ) : (
-              <Animated.View
-                style={[
-                  styles.vinylBig,
-                  {
-                    borderColor: palette.primary,
-                    transform: [
-                      {
-                        rotate: spin.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: ['0deg', '360deg'],
-                        }),
-                      },
-                    ],
-                  },
-                ]}
-              >
-                <View style={[styles.vinylRing, { borderColor: 'rgba(255,255,255,0.18)' }]} />
-                <View style={[styles.vinylCenter, { backgroundColor: currentTrack.coverColors[0] }]}>
-                  <MusicalNoteIcon size={22} color="#FFFFFF" />
-                </View>
-              </Animated.View>
-            )}
-          </View>
-
-          <Text style={{ color: palette.text, fontWeight: '900', fontSize: 18, textAlign: 'center' }}>
-            {currentTrack.title}
-          </Text>
-          <Text style={{ color: palette.primary, fontWeight: '700', fontSize: 12.5, textAlign: 'center', marginTop: 2 }}>
-            {currentTrack.artistName}
-          </Text>
-          <Text
-            style={{
-              color: palette.text,
-              fontStyle: 'italic',
-              fontSize: 14,
-              textAlign: 'center',
-              marginVertical: 14,
-              lineHeight: 22,
-            }}
-          >
-            &ldquo;{activeLyric}&rdquo;
-          </Text>
-
-          <View style={[styles.watermarkRow, { borderTopColor: palette.border }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-              <SonixCrystalLogo size={34} />
-              <View>
-                <Text style={{ color: palette.text, fontWeight: '900', fontSize: 13 }}>
-                  Sonix • God-Mode
-                </Text>
-                <Text style={{ color: palette.primary, fontSize: 10.5, fontWeight: '700' }}>
-                  sonix.app/track/{currentTrack.id}
-                </Text>
-              </View>
+                >
+                  <View style={[styles.vinylRing, { borderColor: 'rgba(255,255,255,0.18)' }]} />
+                  <View style={[styles.vinylCenter, { backgroundColor: accentColor }]}>
+                    <MusicalNoteIcon size={22} color="#FFFFFF" />
+                  </View>
+                </Animated.View>
+              )}
             </View>
-            <QrCodeSvg value={`https://sonix.app/track/${currentTrack.id}`} size={60} />
-          </View>
-        </SonixCard>
 
-        {currentTrack.lyrics.length > 0 && (
+            <Text style={{ color: palette.text, fontWeight: '900', fontSize: 18, textAlign: 'center' }}>
+              {currentTrack?.title || 'Select any live track'}
+            </Text>
+            <Text style={{ color: palette.primary, fontWeight: '700', fontSize: 12.5, textAlign: 'center', marginTop: 2 }}>
+              {currentTrack?.artistName || 'Sonix Real Audio'}
+            </Text>
+            <Text
+              style={{
+                color: palette.text,
+                fontStyle: 'italic',
+                fontSize: 14,
+                textAlign: 'center',
+                marginVertical: 14,
+                lineHeight: 22,
+              }}
+            >
+              &ldquo;{activeLyric}&rdquo;
+            </Text>
+
+            <View style={[styles.watermarkRow, { borderTopColor: palette.border }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                <SonixCrystalLogo size={34} />
+                <View>
+                  <Text style={{ color: palette.text, fontWeight: '900', fontSize: 13 }}>
+                    Sonix
+                  </Text>
+                  <Text style={{ color: palette.primary, fontSize: 10.5, fontWeight: '700' }}>
+                    sonix.app/track/{currentTrack?.id || 'live'}
+                  </Text>
+                </View>
+              </View>
+              <QrCodeSvg value={`https://sonix.app/track/${currentTrack?.id || 'live'}`} size={60} />
+            </View>
+          </SonixCard>
+        </View>
+
+        {currentTrack && currentTrack.lyrics.length > 0 && (
           <SonixCard>
             <Text style={{ color: palette.text, fontWeight: '800', fontSize: 13, marginBottom: 8 }}>
               Pick Synced Lyric Quote
@@ -267,18 +316,18 @@ export default function StoryMakerScreen() {
             label="Export PNG Card"
             active
             icon={<ImageFrameIcon size={15} color={palette.textOnPrimary} />}
-            onPress={() => handleExportPng(false)}
+            onPress={() => void handleExportPng(false)}
             style={{ flex: 1 }}
           />
           <SonixButton
             label="Transparent Sticker"
             icon={<SparklesIcon size={15} color={palette.primary} />}
-            onPress={() => handleExportPng(true)}
+            onPress={() => void handleExportPng(true)}
             style={{ flex: 1 }}
           />
         </View>
         <SonixButton
-          label={recordingClip ? 'Recording WebM Reel...' : 'Export Animated Reel (WebM)'}
+          label={recordingClip ? 'Rendering Reel...' : 'Export Animated Reel (WebM / Share)'}
           active={recordingClip}
           icon={<VideoFilmIcon size={15} color={recordingClip ? palette.textOnPrimary : palette.primary} />}
           onPress={() => void handleExportVideo()}
@@ -307,6 +356,7 @@ const styles = StyleSheet.create({
   },
   hRow: {
     gap: 8,
+    paddingHorizontal: 16,
   },
   previewStage: {
     padding: 18,

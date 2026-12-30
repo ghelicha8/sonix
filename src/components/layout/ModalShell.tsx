@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSonixStore } from '../../state/SonixStore';
 import { useSonixTheme } from '../../theme/ThemeContext';
 import { BackArrowIcon, SettingsGearIcon, SonixCrystalLogo } from '../icons/MusicalNoteIcons';
+import { AddToPlaylistModal } from '../ui/AddToPlaylistModal';
 import { AmbientBackground } from '../ui/AmbientBackground';
 import { AnimatedPressable } from '../ui/AnimatedPressable';
 
@@ -166,6 +167,7 @@ export function ModalShell({
       >
         {children}
       </Animated.View>
+      <AddToPlaylistModal />
     </View>
   );
 

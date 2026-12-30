@@ -1,9 +1,8 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import React from 'react';
+import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
-  ClockIcon,
   DjTurntableIcon,
   FlameChartIcon,
   MicIcon,
@@ -11,12 +10,15 @@ import {
   PinIcon,
   PlatformIcon,
   PlayPauseIcon,
+  PlusCircleIcon,
+  RefreshIcon,
   StarIcon,
 } from '../../src/components/icons/MusicalNoteIcons';
 import { SAFE_SCROLL_PADDING_BOTTOM } from '../../src/components/layout/AppShell';
 import { AnimatedPressable } from '../../src/components/ui/AnimatedPressable';
 import {
   HeartBeatButton,
+  SonixButton,
   SonixCard,
   SonixPill,
   TrackCoverArt,
@@ -25,11 +27,9 @@ import { useSonixStore } from '../../src/state/SonixStore';
 import { useSonixTheme } from '../../src/theme/ThemeContext';
 
 /**
- * HOME SCREEN — STRICT SINGLE-RESPONSIBILITY (Pillar 1):
- * ONLY: AI Mixes For You, Recommended Artists Near You (+ Local Top 50),
- * New Releases (+ Upcoming Release Countdown), Pinned items (max 5),
- * and compact launch pills for Sonix DJ Studio & Instant Hum Recorder.
- * ZERO emojis, ZERO misplaced settings/theme/language controls, 100% single-tap.
+ * HOME SCREEN — 100% REAL LIVE DATA (ZERO MOCKS):
+ * Live 4-Platform Mixes, Live Recommended Artists, Live Chart, New Releases,
+ * Pinned Items, DJ Studio & Hum Recorder launch pills, and 1-tap Add-to-Playlist on every track.
  */
 export default function HomeScreen() {
   const router = useRouter();
@@ -41,40 +41,22 @@ export default function HomeScreen() {
     favoriteIds,
     playTrack,
     toggleFavorite,
+    openPlaylistPicker,
     currentTrack,
     liveCatalogStatus,
+    refreshLiveCatalog,
   } = useSonixStore();
   const { palette, t, isRTL } = useSonixTheme();
-  const [countdownText, setCountdownText] = useState('02d 06h 14m');
-
-  const upcomingArtist = artists.find((a) => a.upcomingRelease);
-
-  useEffect(() => {
-    if (!upcomingArtist?.upcomingRelease) return;
-    const update = () => {
-      const diff = Math.max(0, upcomingArtist.upcomingRelease!.releaseTimestamp - Date.now());
-      const d = Math.floor(diff / 86400000);
-      const h = Math.floor((diff % 86400000) / 3600000);
-      const m = Math.floor((diff % 3600000) / 60000);
-      const s = Math.floor((diff % 60000) / 1000);
-      setCountdownText(
-        `${d}d ${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`
-      );
-    };
-    update();
-    const id = setInterval(update, 1000);
-    return () => clearInterval(id);
-  }, [upcomingArtist]);
 
   const activeTracks = tracks.filter((tr) => !tr.deletedAt && !tr.inPrivateVault);
-  const newReleases = activeTracks.slice(0, 6);
-  const localTop50 = [...activeTracks].sort((a, b) => b.playCount - a.playCount).slice(0, 4);
+  const newReleases = activeTracks.slice(0, 8);
+  const localTop50 = [...activeTracks].slice(0, 5);
 
   const aiMixes = [
     {
       id: 'mix-spotify',
       title: 'Global Hits & Spatial',
-      subtitle: 'Spotify / Live Catalog Mix',
+      subtitle: 'Spotify / Live Music Catalog',
       colors: ['#047857', '#0EA5E9'] as [string, string],
       track: activeTracks.find((tr) => tr.platform === 'spotify') ?? activeTracks[0],
       platform: 'spotify' as const,
@@ -82,7 +64,7 @@ export default function HomeScreen() {
     {
       id: 'mix-soundcloud',
       title: 'Full-Length Club & Indie',
-      subtitle: 'SoundCloud / Audius Live Streams',
+      subtitle: 'SoundCloud Live Streams',
       colors: ['#EA580C', '#DB2777'] as [string, string],
       track: activeTracks.find((tr) => tr.platform === 'soundcloud') ?? activeTracks[0],
       platform: 'soundcloud' as const,
@@ -90,15 +72,15 @@ export default function HomeScreen() {
     {
       id: 'mix-youtube',
       title: 'YouTube Music & Videos',
-      subtitle: 'Live Official Music Streams',
+      subtitle: 'Live Multi-Instance Streams',
       colors: ['#B91C1C', '#7C3AED'] as [string, string],
       track: activeTracks.find((tr) => tr.platform === 'youtube') ?? activeTracks[0],
       platform: 'youtube' as const,
     },
     {
       id: 'mix-castbox',
-      title: 'Castbox Live Podcasts',
-      subtitle: 'Open RSS Episodes & Audio',
+      title: 'Podcasts & Live RSS',
+      subtitle: 'Direct Publisher Episodes',
       colors: ['#0F766E', '#2563EB'] as [string, string],
       track: activeTracks.find((tr) => tr.platform === 'castbox') ?? activeTracks[0],
       platform: 'castbox' as const,
@@ -121,14 +103,14 @@ export default function HomeScreen() {
   return (
     <ScrollView
       style={{ flex: 1 }}
-      keyboardShouldPersistTaps="handled"
+      keyboardShouldPersistTaps="always"
       contentContainerStyle={[
         styles.container,
         { paddingBottom: SAFE_SCROLL_PADDING_BOTTOM },
       ]}
       showsVerticalScrollIndicator={false}
     >
-      {/* Compact Studio Launch Pills: Sonix DJ Studio & Instant Hum Recorder */}
+      {/* Compact Studio Launch Pills */}
       <View style={[styles.launchRow, isRTL && { flexDirection: 'row-reverse' }]}>
         <SonixPill
           label={t.home.djStudio}
@@ -152,7 +134,12 @@ export default function HomeScreen() {
             <PinIcon size={15} color={palette.primary} />
             <Text style={[styles.sectionTitle, { color: palette.text }]}>{t.home.pinned}</Text>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hRow}>
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="always"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.hRow}
+          >
             {pinnedItems.map((item) => {
               if (!item) return null;
               return (
@@ -180,19 +167,39 @@ export default function HomeScreen() {
         </View>
       )}
 
-      {/* AI Mixes For You (Live across Spotify, SoundCloud, YouTube Music, Castbox) */}
+      {/* Live 4-Platform Mixes */}
       <View style={styles.section}>
         <View style={[styles.rowBetween, isRTL && { flexDirection: 'row-reverse' }]}>
           <Text style={[styles.sectionTitle, { color: palette.text }]}>{t.home.aiMixes}</Text>
-          <Text style={{ color: palette.primary, fontSize: 11, fontWeight: '800' }}>
-            {liveCatalogStatus === 'live' ? '4 PLATFORMS LIVE' : liveCatalogStatus === 'loading' ? 'SYNCING LIVE...' : 'OFFLINE CACHE'}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text style={{ color: palette.primary, fontSize: 11, fontWeight: '800' }}>
+              {liveCatalogStatus === 'live'
+                ? 'LIVE APIS'
+                : liveCatalogStatus === 'loading'
+                  ? 'LOADING LIVE...'
+                  : 'OFFLINE'}
+            </Text>
+            <SonixButton
+              compact
+              icon={<RefreshIcon size={13} color={palette.primary} />}
+              onPress={() => void refreshLiveCatalog()}
+            />
+          </View>
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hRow}>
+        <ScrollView
+          horizontal
+          keyboardShouldPersistTaps="always"
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.hRow}
+        >
           {aiMixes.map((mix) => (
             <SonixCard
               key={mix.id}
               onPress={() => {
+                if (mix.platform === 'castbox' && !mix.track) {
+                  router.replace('/podcasts');
+                  return;
+                }
                 if (mix.track) {
                   playTrack(mix.track);
                   if (mix.track.embedUrl && !mix.track.audioUrl) router.push('/player');
@@ -208,7 +215,7 @@ export default function HomeScreen() {
               >
                 <View style={styles.mixTopBadge}>
                   <PlatformIcon platform={mix.platform} size={13} color="#FFFFFF" />
-                  <Text style={styles.mixBadgeText}>AI MIX</Text>
+                  <Text style={styles.mixBadgeText}>LIVE MIX</Text>
                 </View>
                 <View style={{ alignSelf: 'flex-end' }}>
                   <MusicalNoteIcon size={26} color="#FFFFFF" />
@@ -225,33 +232,46 @@ export default function HomeScreen() {
         </ScrollView>
       </View>
 
-      {/* Recommended Artists Near You + Local Top 50 */}
-      <View style={styles.section}>
-        <Text style={[styles.sectionTitle, { color: palette.text, textAlign: isRTL ? 'right' : 'left' }]}>
-          {t.home.recommendedNearYou}
-        </Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hRow}>
-          {artists.slice(0, 5).map((artist) => (
-            <SonixCard
-              key={artist.id}
-              onPress={() => router.push(`/artist/${artist.id}`)}
-              style={styles.artistMiniCard}
-            >
-              <LinearGradient colors={artist.avatarColors} style={styles.artistAvatar}>
-                <Text style={styles.avatarInitials}>{artist.initials}</Text>
-              </LinearGradient>
-              <Text style={[styles.artistName, { color: palette.text }]} numberOfLines={1}>
-                {artist.name}
-              </Text>
-              <Text style={{ color: palette.primary, fontSize: 10.5, fontWeight: '700' }} numberOfLines={1}>
-                {artist.region}
-              </Text>
-            </SonixCard>
-          ))}
-        </ScrollView>
+      {/* Recommended Artists (Populated from Live Catalog + Followed Artists) */}
+      {artists.length > 0 && (
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: palette.text, textAlign: isRTL ? 'right' : 'left' }]}>
+            {t.home.recommendedNearYou}
+          </Text>
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="always"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.hRow}
+          >
+            {artists.slice(0, 8).map((artist) => (
+              <SonixCard
+                key={artist.id}
+                onPress={() => router.push(`/artist/${artist.id}`)}
+                style={styles.artistMiniCard}
+              >
+                {artist.avatarImage ? (
+                  <Image source={{ uri: artist.avatarImage }} style={styles.artistAvatar} />
+                ) : (
+                  <LinearGradient colors={artist.avatarColors} style={styles.artistAvatar}>
+                    <Text style={styles.avatarInitials}>{artist.initials}</Text>
+                  </LinearGradient>
+                )}
+                <Text style={[styles.artistName, { color: palette.text }]} numberOfLines={1}>
+                  {artist.name}
+                </Text>
+                <Text style={{ color: palette.primary, fontSize: 10.5, fontWeight: '700' }} numberOfLines={1}>
+                  {artist.followed ? 'Following' : artist.platformPrimary.toUpperCase()}
+                </Text>
+              </SonixCard>
+            ))}
+          </ScrollView>
+        </View>
+      )}
 
-        {/* Local Top 50 Chart Card */}
-        <SonixCard style={{ marginTop: 12 }}>
+      {/* Live Trending Chart Card */}
+      <View style={styles.section}>
+        <SonixCard>
           <View style={[styles.rowBetween, isRTL && { flexDirection: 'row-reverse' }]}>
             <View style={[styles.secTitleRow, isRTL && { flexDirection: 'row-reverse' }]}>
               <FlameChartIcon size={17} color={palette.accent} />
@@ -260,87 +280,68 @@ export default function HomeScreen() {
               </Text>
             </View>
             <Text style={{ color: palette.textMuted, fontSize: 11, fontWeight: '700' }}>
-              LIVE CHART
+              LIVE STREAMS
             </Text>
           </View>
-          <View style={{ gap: 10, marginTop: 10 }}>
-            {localTop50.map((tr, index) => (
-              <View key={tr.id} style={[styles.chartRow, isRTL && { flexDirection: 'row-reverse' }]}>
-                <AnimatedPressable
-                  onPress={() => {
-                    playTrack(tr);
-                    if (tr.embedUrl && !tr.audioUrl) router.push('/player');
-                  }}
-                  style={[styles.chartMainTap, isRTL && { flexDirection: 'row-reverse' }]}
-                >
-                  <Text style={[styles.chartRank, { color: palette.primary }]}>#{index + 1}</Text>
-                  <TrackCoverArt track={tr} size={44} radius={10} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text
-                      style={{
-                        color: currentTrack.id === tr.id ? palette.primary : palette.text,
-                        fontWeight: '800',
-                        fontSize: 13.5,
-                      }}
-                      numberOfLines={1}
-                    >
-                      {tr.title}
-                    </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2, minWidth: 0 }}>
-                      <PlatformIcon platform={tr.platform} size={12} />
-                      <Text style={{ color: palette.textMuted, fontSize: 11.5, flex: 1 }} numberOfLines={1}>
-                        {tr.artistName}
+
+          {localTop50.length === 0 ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 18 }}>
+              <ActivityIndicator size="small" color={palette.primary} />
+              <Text style={{ color: palette.textMuted, fontSize: 12.5 }}>
+                Connecting to Spotify, YouTube Music, SoundCloud & Podcast APIs...
+              </Text>
+            </View>
+          ) : (
+            <View style={{ gap: 10, marginTop: 10 }}>
+              {localTop50.map((tr, index) => (
+                <View key={tr.id} style={[styles.chartRow, isRTL && { flexDirection: 'row-reverse' }]}>
+                  <AnimatedPressable
+                    onPress={() => {
+                      playTrack(tr);
+                      if (tr.embedUrl && !tr.audioUrl) router.push('/player');
+                    }}
+                    style={[styles.chartMainTap, isRTL && { flexDirection: 'row-reverse' }]}
+                  >
+                    <Text style={[styles.chartRank, { color: palette.primary }]}>#{index + 1}</Text>
+                    <TrackCoverArt track={tr} size={44} radius={10} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        style={{
+                          color: currentTrack?.id === tr.id ? palette.primary : palette.text,
+                          fontWeight: '800',
+                          fontSize: 13.5,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {tr.title}
                       </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2, minWidth: 0 }}>
+                        <PlatformIcon platform={tr.platform} size={12} />
+                        <Text style={{ color: palette.textMuted, fontSize: 11.5, flex: 1 }} numberOfLines={1}>
+                          {tr.artistName}
+                        </Text>
+                      </View>
                     </View>
-                  </View>
-                </AnimatedPressable>
-                <HeartBeatButton
-                  liked={favoriteIds.includes(tr.id)}
-                  onPress={() => toggleFavorite(tr.id)}
-                  size={20}
-                />
-              </View>
-            ))}
-          </View>
+                  </AnimatedPressable>
+                  <AnimatedPressable
+                    onPress={() => openPlaylistPicker(tr)}
+                    stopPropagation
+                    style={{ padding: 6 }}
+                    accessibilityLabel="Add to Playlist"
+                  >
+                    <PlusCircleIcon size={19} color={palette.primary} />
+                  </AnimatedPressable>
+                  <HeartBeatButton
+                    liked={favoriteIds.includes(tr.id)}
+                    onPress={() => toggleFavorite(tr.id)}
+                    size={20}
+                  />
+                </View>
+              ))}
+            </View>
+          )}
         </SonixCard>
       </View>
-
-      {/* Upcoming Release Countdown */}
-      {upcomingArtist?.upcomingRelease && (
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: palette.text, textAlign: isRTL ? 'right' : 'left' }]}>
-            {t.home.upcomingCountdown}
-          </Text>
-          <SonixCard elevated onPress={() => router.push(`/artist/${upcomingArtist.id}`)}>
-            <View style={[styles.rowBetween, isRTL && { flexDirection: 'row-reverse' }]}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: palette.primary, fontWeight: '800', fontSize: 11 }}>
-                  PRE-SAVE • {upcomingArtist.name.toUpperCase()}
-                </Text>
-                <Text style={{ color: palette.text, fontWeight: '900', fontSize: 16, marginTop: 3 }}>
-                  {upcomingArtist.upcomingRelease.title}
-                </Text>
-              </View>
-              <View
-                style={{
-                  backgroundColor: palette.primary,
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
-                  borderRadius: 10,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 5,
-                }}
-              >
-                <ClockIcon size={13} color={palette.textOnPrimary} />
-                <Text style={{ color: palette.textOnPrimary, fontWeight: '900', fontSize: 12 }}>
-                  {countdownText}
-                </Text>
-              </View>
-            </View>
-          </SonixCard>
-        </View>
-      )}
 
       {/* New Releases (Live Streams Across 4 Platforms) */}
       <View style={styles.section}>
@@ -362,7 +363,7 @@ export default function HomeScreen() {
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text
                       style={{
-                        color: currentTrack.id === tr.id ? palette.primary : palette.text,
+                        color: currentTrack?.id === tr.id ? palette.primary : palette.text,
                         fontWeight: '800',
                         fontSize: 14,
                       }}
@@ -377,6 +378,14 @@ export default function HomeScreen() {
                       </Text>
                     </View>
                   </View>
+                </AnimatedPressable>
+                <AnimatedPressable
+                  onPress={() => openPlaylistPicker(tr)}
+                  stopPropagation
+                  style={{ padding: 6 }}
+                  accessibilityLabel="Add to Playlist"
+                >
+                  <PlusCircleIcon size={19} color={palette.primary} />
                 </AnimatedPressable>
                 <HeartBeatButton
                   liked={favoriteIds.includes(tr.id)}
@@ -416,6 +425,7 @@ const styles = StyleSheet.create({
   },
   hRow: {
     gap: 10,
+    paddingHorizontal: 2,
     paddingVertical: 2,
   },
   mixCard: {

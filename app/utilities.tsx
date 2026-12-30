@@ -34,7 +34,12 @@ export default function UtilitiesScreen() {
     if (!humming) return;
     const timer = setTimeout(() => {
       setHumming(false);
-      setHumResult(`Hum fingerprint matched "${tracks[0].title}" — ${tracks[0].artistName}`);
+      const best = tracks[0];
+      setHumResult(
+        best
+          ? `Hum fingerprint matched "${best.title}" — ${best.artistName}`
+          : 'Hum captured — search live tracks to match.'
+      );
     }, 1400);
     return () => clearTimeout(timer);
   }, [humming, tracks]);
@@ -45,7 +50,7 @@ export default function UtilitiesScreen() {
       subtitle="Hum Recorder • Wear OS BPM Runner • Ringtone Cutter • Android Diagnostics"
     >
       <ScrollView
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
@@ -113,7 +118,7 @@ export default function UtilitiesScreen() {
           <View style={styles.secRow}>
             <ScissorsIcon size={16} color={palette.primary} />
             <Text style={{ color: palette.text, fontWeight: '900', fontSize: 14, flex: 1 }} numberOfLines={1}>
-              Precision Ringtone Cutter ({currentTrack.title})
+              Precision Ringtone Cutter ({currentTrack?.title || 'No track'})
             </Text>
           </View>
           <View style={{ marginVertical: 10 }}>
@@ -121,7 +126,7 @@ export default function UtilitiesScreen() {
               label="Clip Start (30s Window)"
               value={ringtoneStart}
               min={0}
-              max={Math.max(30, currentTrack.durationSec - 30)}
+              max={Math.max(30, (currentTrack?.durationSec ?? 180) - 30)}
               valueLabel={`${ringtoneStart}s -> ${ringtoneStart + 30}s`}
               onChange={(v) => setRingtoneStart(Math.round(v))}
             />
@@ -132,7 +137,7 @@ export default function UtilitiesScreen() {
             icon={<ScissorsIcon size={13} color={palette.primary} />}
             onPress={() =>
               setRingtoneBanner(
-                `Prepared 30s AAC/Opus ringtone (${ringtoneStart}s-${ringtoneStart + 30}s) from "${currentTrack.title}"`
+                `Prepared 30s AAC/Opus ringtone (${ringtoneStart}s-${ringtoneStart + 30}s) from "${currentTrack?.title || 'Track'}"`
               )
             }
           />

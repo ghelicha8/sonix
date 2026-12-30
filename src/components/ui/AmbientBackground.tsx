@@ -1,168 +1,96 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Platform, StyleSheet, View } from 'react-native';
+import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { useSonixStore } from '../../state/SonixStore';
 import { useSonixTheme } from '../../theme/ThemeContext';
 
 /**
- * Live Ambient Aurora / Plasma Background:
- * Fluidly drifts and breathes using the active color theme or Dynamic Cover-Art colors.
- * Automatically pauses animations when Battery Saver (<20%) is enabled.
+ * Real-Android & Web Ambient Nebula Background:
+ * Uses smooth multi-stop SVG `<RadialGradient>` glows fading seamlessly to `stopOpacity="0"`
+ * instead of CSS `filter: blur()` views (which Android ignores and renders as flat hard-edged circles).
+ * Always `pointerEvents="none"` so it never intercepts touches.
  */
 export function AmbientBackground() {
   const { palette, uiStyle } = useSonixTheme();
   const { settings, isPlaying } = useSonixStore();
-  const driftA = useRef(new Animated.Value(0)).current;
-  const driftB = useRef(new Animated.Value(0)).current;
+  const pulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (settings.batterySaverMode) {
-      driftA.setValue(0);
-      driftB.setValue(0);
+      pulse.setValue(0);
       return;
     }
-
-    const animA = Animated.loop(
+    const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(driftA, {
+        Animated.timing(pulse, {
           toValue: 1,
-          duration: isPlaying ? 5200 : 8800,
+          duration: isPlaying ? 5600 : 9400,
           useNativeDriver: Platform.OS !== 'web',
         }),
-        Animated.timing(driftA, {
+        Animated.timing(pulse, {
           toValue: 0,
-          duration: isPlaying ? 5200 : 8800,
+          duration: isPlaying ? 5600 : 9400,
           useNativeDriver: Platform.OS !== 'web',
         }),
       ])
     );
+    loop.start();
+    return () => loop.stop();
+  }, [settings.batterySaverMode, isPlaying, pulse]);
 
-    const animB = Animated.loop(
-      Animated.sequence([
-        Animated.timing(driftB, {
-          toValue: 1,
-          duration: isPlaying ? 6800 : 11200,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(driftB, {
-          toValue: 0,
-          duration: isPlaying ? 6800 : 11200,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-      ])
-    );
-
-    animA.start();
-    animB.start();
-    return () => {
-      animA.stop();
-      animB.stop();
-    };
-  }, [settings.batterySaverMode, isPlaying, driftA, driftB]);
-
-  const blobOpacity =
+  const peakOpacity =
     uiStyle === 'plasma-glow'
       ? 0.42
       : uiStyle === 'neo-brutalism'
-        ? 0.08
+        ? 0.1
         : palette.isDark
-          ? 0.26
-          : 0.24;
-
-  const webBlur = Platform.OS === 'web' ? ({ filter: 'blur(72px)' } as object) : {};
+          ? 0.28
+          : 0.22;
 
   return (
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: palette.background }]} pointerEvents="none">
+    <View
+      style={[StyleSheet.absoluteFill, { backgroundColor: palette.background }]}
+      pointerEvents="none"
+    >
       <Animated.View
+        pointerEvents="none"
         style={[
-          styles.blob,
-          webBlur,
+          StyleSheet.absoluteFill,
           {
-            top: -80,
-            left: -70,
-            width: 280,
-            height: 280,
-            backgroundColor: palette.auroraA,
-            opacity: blobOpacity,
             transform: [
               {
-                translateX: driftA.interpolate({
+                scale: pulse.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [-12, 48],
-                }),
-              },
-              {
-                translateY: driftA.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0, 34],
-                }),
-              },
-              {
-                scale: driftA.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [1, 1.18],
+                  outputRange: [1, 1.06],
                 }),
               },
             ],
           },
         ]}
-      />
-      <Animated.View
-        style={[
-          styles.blob,
-          webBlur,
-          {
-            top: '36%',
-            right: -90,
-            width: 300,
-            height: 300,
-            backgroundColor: palette.auroraB,
-            opacity: blobOpacity * 0.95,
-            transform: [
-              {
-                translateX: driftB.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [10, -45],
-                }),
-              },
-              {
-                translateY: driftB.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [-18, 28],
-                }),
-              },
-            ],
-          },
-        ]}
-      />
-      <Animated.View
-        style={[
-          styles.blob,
-          webBlur,
-          {
-            bottom: -90,
-            left: '22%',
-            width: 260,
-            height: 260,
-            backgroundColor: palette.auroraC,
-            opacity: blobOpacity * 0.85,
-            transform: [
-              {
-                scale: driftB.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0.95, 1.16],
-                }),
-              },
-            ],
-          },
-        ]}
-      />
+      >
+        <Svg width="100%" height="100%" viewBox="0 0 400 800" preserveAspectRatio="xMidYMid slice">
+          <Defs>
+            <RadialGradient id="nebulaA" cx="50%" cy="50%" r="50%">
+              <Stop offset="0%" stopColor={palette.auroraA} stopOpacity={peakOpacity} />
+              <Stop offset="45%" stopColor={palette.auroraA} stopOpacity={peakOpacity * 0.42} />
+              <Stop offset="100%" stopColor={palette.auroraA} stopOpacity={0} />
+            </RadialGradient>
+            <RadialGradient id="nebulaB" cx="50%" cy="50%" r="50%">
+              <Stop offset="0%" stopColor={palette.auroraB} stopOpacity={peakOpacity * 0.92} />
+              <Stop offset="48%" stopColor={palette.auroraB} stopOpacity={peakOpacity * 0.36} />
+              <Stop offset="100%" stopColor={palette.auroraB} stopOpacity={0} />
+            </RadialGradient>
+            <RadialGradient id="nebulaC" cx="50%" cy="50%" r="50%">
+              <Stop offset="0%" stopColor={palette.auroraC} stopOpacity={peakOpacity * 0.78} />
+              <Stop offset="50%" stopColor={palette.auroraC} stopOpacity={peakOpacity * 0.28} />
+              <Stop offset="100%" stopColor={palette.auroraC} stopOpacity={0} />
+            </RadialGradient>
+          </Defs>
+          <Circle cx="65" cy="95" r="220" fill="url(#nebulaA)" />
+          <Circle cx="355" cy="360" r="230" fill="url(#nebulaB)" />
+          <Circle cx="165" cy="720" r="215" fill="url(#nebulaC)" />
+        </Svg>
+      </Animated.View>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  blob: {
-    position: 'absolute',
-    borderRadius: 999,
-  },
-});

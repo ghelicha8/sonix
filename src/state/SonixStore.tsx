@@ -1,28 +1,44 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { INITIAL_SYNCED_DEVICES } from '../data/catalog';
+import { sonixDb } from '../db/sonixDatabase';
 import {
-  INITIAL_ARTISTS,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_PLAYLISTS,
-  INITIAL_SYNCED_DEVICES,
-  INITIAL_TRACKS,
-} from '../data/catalog';
-import { audioEngine, EQ_PRESETS } from '../services/audioEngine';
-import { crossDeviceSync } from '../services/crossDeviceSync';
+  exportPodcastsToOpml,
+  fetchPodcastEpisodesFromRss,
+  fetchTopPodcastShowsLive,
+  parseOpmlPodcasts,
+  resolveCastboxOrRssUrl,
+  searchPodcastShowsLive,
+} from '../features/aggregator/podcastClient';
+import {
+  loginSpotifyPKCE,
+  syncSpotifyFollowArtist,
+  syncSpotifyLikeTrack,
+  syncSpotifyUserLibrary,
+} from '../features/aggregator/spotifyClient';
+import { resolveYouTubeStreamUrls } from '../features/aggregator/youtubeClient';
 import {
   extractLinesFromSubscriptionText,
   fetchLiveNoteShieldNodes,
   parseAndDeduplicateUris,
   probeLiveLatency,
-} from '../services/noteShieldService';
+} from '../features/note-shield/githubFetcher';
 import {
-  fetchFeaturedCastboxEpisodes,
+  autoTranslateLyricsAll4Languages,
   fetchLiveSyncedLyrics,
+  translateTextLive,
+} from '../features/search-lyrics/lyricsClient';
+import { audioEngine, EQ_PRESETS } from '../services/audioEngine';
+import { crossDeviceSync } from '../services/crossDeviceSync';
+import {
+  deleteLocalDownloadFile,
+  downloadTrackPermanently,
+  scanDeviceLocalAudio,
+} from '../services/localMediaService';
+import {
   searchAllPlatformsLive,
-  searchSoundCloudIndieLive,
+  searchSoundCloudLive,
   searchSpotifyAndCatalogLive,
   searchYouTubeMusicLive,
-  translateTextLive,
 } from '../services/platformAdapters';
 import type {
   Artist,
@@ -32,15 +48,20 @@ import type {
   NoteShieldNode,
   NotificationItem,
   Playlist,
+  PodcastShow,
   QuoteItem,
+  RepeatMode,
   SonixSettings,
   SyncedDevice,
   Track,
   VocabItem,
 } from '../types';
 
-const STORAGE_KEY_SETTINGS = 'sonix.settings.v3';
-const STORAGE_KEY_FAVORITES = 'sonix.favorites.v3';
+const KV_SETTINGS = 'sonix.settings.v4';
+const KV_FAVORITES = 'sonix.favorites.v4';
+const KV_PINNED = 'sonix.pinned.v4';
+const KV_VOCAB = 'sonix.vocab.v4';
+const KV_QUOTES = 'sonix.quotes.v4';
 
 export const DEFAULT_SETTINGS: SonixSettings = {
   uiLanguage: 'en',
@@ -62,14 +83,15 @@ export const DEFAULT_SETTINGS: SonixSettings = {
   zeroLoginMode: true,
   googleConnected: false,
   oauthConnections: {
-    spotify: true,
+    spotify: false,
     youtube: true,
     soundcloud: true,
     castbox: true,
   },
+  spotifyClientId: '',
   spotifyAccessToken: '',
   customProxySubUrl: '',
-  customPodcastRssUrl: 'https://lexfridman.com/feed/podcast/',
+  customPodcastRssUrl: '',
   revenuePriorityMode: 'artist-first',
   activeSupportIndicator: true,
 
@@ -101,26 +123,48 @@ export const DEFAULT_SETTINGS: SonixSettings = {
 export type DeleteMode = 'playlist-only' | 'offline-cache' | 'trash-30d' | 'permanent';
 
 interface SonixStoreValue {
+  // Real catalog & SQLite entities
   tracks: Track[];
   artists: Artist[];
+  followedArtists: Artist[];
   playlists: Playlist[];
+  trendingPodcasts: PodcastShow[];
+  subscribedPodcasts: PodcastShow[];
+  podcastEpisodesByFeed: Record<string, Track[]>;
   notifications: NotificationItem[];
   unreadNotificationCount: number;
   favoriteIds: string[];
   pinnedIds: string[];
   vocabDeck: VocabItem[];
   quoteVault: QuoteItem[];
+
+  // Live statuses
   liveCatalogStatus: 'loading' | 'live' | 'offline';
+  isScanningLocal: boolean;
+  localScanMessage: string | null;
+  isLoadingLyrics: boolean;
+  voiceBoostEnabled: boolean;
+  setVoiceBoostEnabled: (enabled: boolean) => void;
+
+  // Live fetching & search
   refreshLiveCatalog: () => Promise<void>;
+  refreshTrendingPodcasts: () => Promise<void>;
   runLiveSearch: (
     query: string,
     platform?: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox'
-  ) => Promise<Track[]>;
-  isLoadingLyrics: boolean;
+  ) => Promise<{ tracks: Track[]; artists: Artist[]; podcasts: PodcastShow[] }>;
+  scanLocalDeviceAudio: () => Promise<string>;
+  connectSpotifyPKCE: (clientId: string) => Promise<{ ok: boolean; message: string }>;
+  syncSpotifyAccount: () => Promise<string>;
 
-  currentTrack: Track;
+  // Player controls
+  currentTrack: Track | null;
   isPlaying: boolean;
   positionSec: number;
+  shuffleEnabled: boolean;
+  repeatMode: RepeatMode;
+  toggleShuffle: () => void;
+  cycleRepeatMode: () => void;
   floatingLyricsOpen: boolean;
   setFloatingLyricsOpen: (open: boolean) => void;
   playTrack: (track: Track) => void;
@@ -130,23 +174,50 @@ interface SonixStoreValue {
   seekTo: (sec: number) => void;
   previewTrack15s: (track: Track) => void;
 
+  // Global Add-to-Playlist modal trigger
+  playlistPickerTrack: Track | null;
+  openPlaylistPicker: (track: Track | null) => void;
+
+  // Real SQLite Custom Playlist CRUD
+  createPlaylist: (name: string, description?: string, coverColor?: string) => Promise<Playlist>;
+  deletePlaylist: (playlistId: string) => Promise<void>;
+  addTrackToPlaylist: (track: Track, playlistId: string) => Promise<void>;
+  removeTrackFromPlaylist: (trackId: string, playlistId: string) => Promise<void>;
+  reorderPlaylistTrack: (playlistId: string, trackId: string, direction: 'up' | 'down') => Promise<void>;
+  moveOrCopyTrack: (
+    trackId: string,
+    targetPlaylistId: string,
+    sourcePlaylistId: string | null,
+    mode: 'move' | 'copy'
+  ) => Promise<void>;
+
+  // Real SQLite Artist & Podcast Following
+  toggleFollowArtist: (artistOrId: Artist | string) => Promise<void>;
+  isArtistFollowed: (artistId: string) => boolean;
+  toggleSubscribePodcast: (show: PodcastShow) => Promise<void>;
+  isPodcastSubscribed: (podcastId: string) => boolean;
+  loadPodcastEpisodes: (show: PodcastShow) => Promise<Track[]>;
+  importPodcastUrl: (url: string) => Promise<{ show: PodcastShow | null; count: number }>;
+  importPodcastOpml: (opmlXml: string) => Promise<number>;
+  exportSubscribedOpml: () => string;
+
+  // Track actions & real Downloads
   toggleFavorite: (trackId: string) => void;
-  toggleFollowArtist: (artistId: string) => void;
   markAllNotificationsRead: () => void;
   togglePinItem: (id: string) => void;
   importTrack: (track: Track) => void;
+  downloadTrackOffline: (track: Track) => Promise<boolean>;
   toggleOfflineDownload: (trackId: string) => void;
   toggleKeepForever: (trackId: string) => void;
   togglePrivateVault: (trackId: string) => void;
-  deleteTrack4Way: (trackId: string, mode: DeleteMode, playlistId?: string) => void;
+  deleteTrack4Way: (trackId: string, mode: DeleteMode, playlistId?: string) => Promise<void>;
   restoreFromTrash: (trackId: string) => void;
-  moveOrCopyTrack: (trackId: string, targetPlaylistId: string, sourcePlaylistId: string | null, mode: 'move' | 'copy') => void;
   saveVocabWord: (word: string, translation: string, lang: ContentLanguage) => void;
   saveLyricQuote: (text: string) => void;
 
+  // Settings & EQ
   settings: SonixSettings;
   updateSettings: (patch: Partial<SonixSettings>) => void;
-
   eqState: AudioEqState;
   updateEq: (patch: Partial<AudioEqState>) => void;
   applyEqPreset: (preset: AudioEqState['preset']) => void;
@@ -157,7 +228,7 @@ interface SonixStoreValue {
   activeNodeIndex: number;
   activeNode: NoteShieldNode | null;
   noteShieldScanning: boolean;
-  noteShieldSourceMode: 'live-github' | 'offline-cache';
+  noteShieldSourceMode: 'live-github' | 'offline-empty';
   noteShieldFetchedSources: string[];
   noteShieldDuplicatesRemoved: number;
   noteShieldLastSynced: string;
@@ -179,120 +250,219 @@ interface SonixStoreValue {
 const SonixStoreContext = createContext<SonixStoreValue | null>(null);
 
 export function SonixStoreProvider({ children }: { children: React.ReactNode }) {
-  const [tracks, setTracks] = useState<Track[]>(INITIAL_TRACKS);
-  const [artists, setArtists] = useState<Artist[]>(INITIAL_ARTISTS);
-  const [playlists, setPlaylists] = useState<Playlist[]>(INITIAL_PLAYLISTS);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
-  const [favoriteIds, setFavoriteIds] = useState<string[]>(['trk-prismatic', 'trk-golden-dunes']);
-  const [pinnedIds, setPinnedIds] = useState<string[]>(['pl-crystal-nights', 'trk-prismatic', 'art-aria-nova']);
-  const [vocabDeck, setVocabDeck] = useState<VocabItem[]>([
-    {
-      id: 'voc-1',
-      word: 'Prismatic',
-      translation: 'منشوری',
-      language: 'fa',
-      trackTitle: 'Prismatic Horizon',
-      savedAt: 'Today',
-    },
-  ]);
-  const [quoteVault, setQuoteVault] = useState<QuoteItem[]>([
-    {
-      id: 'qt-1',
-      text: 'We are chasing prismatic horizons until the stars awake',
-      trackTitle: 'Prismatic Horizon',
-      artistName: 'Aria Nova',
-      savedAt: 'Today',
-    },
-  ]);
+  const [tracks, setTracks] = useState<Track[]>([]);
+  const [discoveredArtists, setDiscoveredArtists] = useState<Artist[]>([]);
+  const [followedArtists, setFollowedArtists] = useState<Artist[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [trendingPodcasts, setTrendingPodcasts] = useState<PodcastShow[]>([]);
+  const [subscribedPodcasts, setSubscribedPodcasts] = useState<PodcastShow[]>([]);
+  const [podcastEpisodesByFeed, setPodcastEpisodesByFeed] = useState<Record<string, Track[]>>({});
+
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
+  const [pinnedIds, setPinnedIds] = useState<string[]>([]);
+  const [vocabDeck, setVocabDeck] = useState<VocabItem[]>([]);
+  const [quoteVault, setQuoteVault] = useState<QuoteItem[]>([]);
 
   const [liveCatalogStatus, setLiveCatalogStatus] = useState<'loading' | 'live' | 'offline'>('loading');
-  const [isLoadingLyrics, setIsLoadingLyrics] = useState<boolean>(false);
+  const [isScanningLocal, setIsScanningLocal] = useState(false);
+  const [localScanMessage, setLocalScanMessage] = useState<string | null>(null);
+  const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
+  const [voiceBoostEnabled, setVoiceBoostEnabledState] = useState(false);
 
-  const [currentTrackId, setCurrentTrackId] = useState<string>(INITIAL_TRACKS[0].id);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [positionSec, setPositionSec] = useState<number>(0);
-  const [floatingLyricsOpen, setFloatingLyricsOpen] = useState<boolean>(false);
+  const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [positionSec, setPositionSec] = useState(0);
+  const [shuffleEnabled, setShuffleEnabled] = useState(false);
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
+  const [floatingLyricsOpen, setFloatingLyricsOpen] = useState(false);
+  const [playlistPickerTrack, setPlaylistPickerTrack] = useState<Track | null>(null);
+
   const [settings, setSettings] = useState<SonixSettings>(DEFAULT_SETTINGS);
   const [eqState, setEqState] = useState<AudioEqState>({
     enabled: true,
     preset: 'Crystal Flat',
     bands: [...EQ_PRESETS['Crystal Flat']],
-    bassBoost: 28,
-    spatial3D: 40,
+    bassBoost: 24,
+    spatial3D: 30,
     playbackRate: 1.0,
   });
 
-  // Note Shield state
-  const [noteShieldConnected, setNoteShieldConnected] = useState<boolean>(true);
+  // Note Shield
+  const [noteShieldConnected, setNoteShieldConnected] = useState(true);
   const [noteShieldNodes, setNoteShieldNodes] = useState<NoteShieldNode[]>([]);
-  const [activeNodeIndex, setActiveNodeIndex] = useState<number>(0);
-  const [noteShieldScanning, setNoteShieldScanning] = useState<boolean>(false);
-  const [noteShieldSourceMode, setNoteShieldSourceMode] = useState<'live-github' | 'offline-cache'>('offline-cache');
+  const [activeNodeIndex, setActiveNodeIndex] = useState(0);
+  const [noteShieldScanning, setNoteShieldScanning] = useState(false);
+  const [noteShieldSourceMode, setNoteShieldSourceMode] = useState<'live-github' | 'offline-empty'>('offline-empty');
   const [noteShieldFetchedSources, setNoteShieldFetchedSources] = useState<string[]>([]);
-  const [noteShieldDuplicatesRemoved, setNoteShieldDuplicatesRemoved] = useState<number>(0);
-  const [noteShieldLastSynced, setNoteShieldLastSynced] = useState<string>('Syncing...');
+  const [noteShieldDuplicatesRemoved, setNoteShieldDuplicatesRemoved] = useState(0);
+  const [noteShieldLastSynced, setNoteShieldLastSynced] = useState('Syncing...');
 
-  // Synced Devices
+  // Multi-device Sync
   const [syncedDevices, setSyncedDevices] = useState<SyncedDevice[]>(INITIAL_SYNCED_DEVICES);
   const [lastSyncMessage, setLastSyncMessage] = useState<string | null>(null);
   const [simulatedPosture, setSimulatedPosture] = useState<'normal' | 'flex-tabletop' | 'tv-leanback'>('normal');
 
   const previewTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hydratedLiveRef = useRef<boolean>(false);
+  const hydratedLiveRef = useRef(false);
 
   const currentTrack = useMemo(
-    () => tracks.find((t) => t.id === currentTrackId) ?? tracks[0],
+    () => (currentTrackId ? tracks.find((t) => t.id === currentTrackId) ?? tracks[0] ?? null : tracks[0] ?? null),
     [tracks, currentTrackId]
   );
 
-  // Hydrate persisted settings & favorites
+  // Merge followed + discovered artists (deduped by id, with followed status authoritative from SQLite)
+  const artists = useMemo(() => {
+    const followedMap = new Map(followedArtists.map((a) => [a.id, { ...a, followed: true }]));
+    const merged = new Map<string, Artist>(followedMap);
+    for (const a of discoveredArtists) {
+      if (!merged.has(a.id)) {
+        merged.set(a.id, { ...a, followed: false });
+      }
+    }
+    return Array.from(merged.values());
+  }, [followedArtists, discoveredArtists]);
+
+  // 1. Hydrate ALL persisted relational tables from SQLite on cold start!
   useEffect(() => {
+    let active = true;
     (async () => {
       try {
-        const savedSettings = await AsyncStorage.getItem(STORAGE_KEY_SETTINGS);
-        if (savedSettings) {
-          setSettings((prev) => ({ ...prev, ...JSON.parse(savedSettings) }));
+        await sonixDb.init();
+        const [
+          dbPlaylists,
+          dbArtists,
+          dbPodcasts,
+          dbCachedTracks,
+          dbDownloads,
+          rawSettings,
+          rawFavs,
+          rawPinned,
+          rawVocab,
+          rawQuotes,
+        ] = await Promise.all([
+          sonixDb.getPlaylists(),
+          sonixDb.getFollowedArtists(),
+          sonixDb.getFollowedPodcasts(),
+          sonixDb.getCachedTracks(),
+          sonixDb.getDownloads(),
+          sonixDb.getKV(KV_SETTINGS),
+          sonixDb.getKV(KV_FAVORITES),
+          sonixDb.getKV(KV_PINNED),
+          sonixDb.getKV(KV_VOCAB),
+          sonixDb.getKV(KV_QUOTES),
+        ]);
+
+        if (!active) return;
+        setPlaylists(dbPlaylists);
+        setFollowedArtists(dbArtists.map((a) => ({ ...a, followed: true })));
+        setSubscribedPodcasts(dbPodcasts.map((p) => ({ ...p, subscribed: true })));
+
+        if (rawSettings) {
+          setSettings((prev) => ({ ...prev, ...JSON.parse(rawSettings) }));
         }
-        const savedFavs = await AsyncStorage.getItem(STORAGE_KEY_FAVORITES);
-        if (savedFavs) {
-          setFavoriteIds(JSON.parse(savedFavs));
+        if (rawFavs) setFavoriteIds(JSON.parse(rawFavs));
+        if (rawPinned) setPinnedIds(JSON.parse(rawPinned));
+        if (rawVocab) setVocabDeck(JSON.parse(rawVocab));
+        if (rawQuotes) setQuoteVault(JSON.parse(rawQuotes));
+
+        if (dbCachedTracks.length > 0) {
+          const dlMap = new Map(dbDownloads.map((d) => [d.trackId, d]));
+          const restored = dbCachedTracks.map((tr) => {
+            const dl = dlMap.get(tr.id);
+            return dl
+              ? { ...tr, offlineDownloaded: true, localFileUri: dl.localUri, keepForever: dl.keepForever }
+              : tr;
+          });
+          setTracks((prev) => {
+            const existing = new Set(prev.map((t) => t.id));
+            return [...prev, ...restored.filter((r) => !existing.has(r.id))];
+          });
         }
       } catch {
-        // ignore storage errors
+        // graceful start
       }
     })();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Hydrate REAL live tracks from all 4 platforms on startup (Spotify/iTunes, YouTube Music, SoundCloud/Audius, Castbox RSS)
+  const mergeTracksAndCache = useCallback((incoming: Track[], prepend = true) => {
+    if (incoming.length === 0) return;
+    setTracks((prev) => {
+      const map = new Map<string, Track>();
+      if (prepend) {
+        for (const t of incoming) map.set(t.id, t);
+        for (const t of prev) if (!map.has(t.id)) map.set(t.id, t);
+      } else {
+        for (const t of prev) map.set(t.id, t);
+        for (const t of incoming) if (!map.has(t.id)) map.set(t.id, t);
+      }
+      return Array.from(map.values());
+    });
+    void sonixDb.upsertCachedTracks(incoming).catch(() => {});
+  }, []);
+
+  const mergeArtists = useCallback((incoming: Artist[]) => {
+    if (incoming.length === 0) return;
+    setDiscoveredArtists((prev) => {
+      const map = new Map<string, Artist>();
+      for (const a of prev) map.set(a.id, a);
+      for (const a of incoming) {
+        if (!map.has(a.id)) map.set(a.id, a);
+      }
+      return Array.from(map.values());
+    });
+  }, []);
+
+  // 2. Hydrate REAL Top / Trending Podcasts (iTunes RSS directory — zero API key!)
+  const refreshTrendingPodcasts = useCallback(async () => {
+    const cc = settings.uiLanguage === 'zh' ? 'cn' : 'us';
+    const top = await fetchTopPodcastShowsLive(cc, 16);
+    if (top.length > 0) {
+      setTrendingPodcasts(top);
+      // Pre-load latest episodes from #1 trending podcast so user gets live playable episodes immediately
+      const topRss = await fetchPodcastEpisodesFromRss(top[0].feedUrl, top[0]);
+      if (topRss.episodes.length > 0) {
+        setPodcastEpisodesByFeed((prev) => ({ ...prev, [top[0].feedUrl]: topRss.episodes }));
+        mergeTracksAndCache(topRss.episodes.slice(0, 4), false);
+      }
+    } else {
+      const fallbackSearch = await searchPodcastShowsLive('technology music science', 12);
+      if (fallbackSearch.length > 0) setTrendingPodcasts(fallbackSearch);
+    }
+  }, [settings.uiLanguage, mergeTracksAndCache]);
+
+  // 3. Hydrate REAL live tracks & real artists across all 4 platforms on startup (ZERO mock data!)
   const refreshLiveCatalog = useCallback(async () => {
     setLiveCatalogStatus('loading');
     try {
-      const [scRes, spRes, ytRes, cbRes] = await Promise.allSettled([
-        searchSoundCloudIndieLive(undefined, 4),
-        searchSpotifyAndCatalogLive('The Weeknd', settings.spotifyAccessToken, 4),
-        searchYouTubeMusicLive('Daft Punk music', 4),
-        fetchFeaturedCastboxEpisodes(settings.customPodcastRssUrl || 'https://lexfridman.com/feed/podcast/'),
+      const [scRes, spRes, ytRes] = await Promise.allSettled([
+        searchSoundCloudLive(undefined, 6),
+        searchSpotifyAndCatalogLive('The Weeknd', settings.spotifyAccessToken, 6),
+        searchYouTubeMusicLive('Daft Punk music', 6),
       ]);
 
-      const incoming: Track[] = [];
-      if (scRes.status === 'fulfilled') incoming.push(...scRes.value);
-      if (spRes.status === 'fulfilled') incoming.push(...spRes.value);
-      if (ytRes.status === 'fulfilled') incoming.push(...ytRes.value);
-      if (cbRes.status === 'fulfilled') incoming.push(...cbRes.value);
+      const incomingTracks: Track[] = [];
+      const incomingArtists: Artist[] = [];
 
-      if (incoming.length > 0) {
-        setTracks((prev) => {
-          const existingIds = new Set(prev.map((t) => t.id));
-          const fresh = incoming.filter((t) => !existingIds.has(t.id));
-          return [...fresh, ...prev];
-        });
-        // Auto-select the first real full-length streaming track if user hasn't started playing yet
+      if (scRes.status === 'fulfilled') incomingTracks.push(...scRes.value);
+      if (spRes.status === 'fulfilled') {
+        incomingTracks.push(...spRes.value.tracks);
+        incomingArtists.push(...spRes.value.artists);
+      }
+      if (ytRes.status === 'fulfilled') {
+        incomingTracks.push(...ytRes.value);
+      }
+
+      if (incomingTracks.length > 0) {
+        mergeTracksAndCache(incomingTracks, true);
+        mergeArtists(incomingArtists);
         if (!hydratedLiveRef.current) {
           hydratedLiveRef.current = true;
-          const firstPlayable = incoming.find((t) => Boolean(t.audioUrl)) ?? incoming[0];
-          if (firstPlayable) {
-            setCurrentTrackId(firstPlayable.id);
-          }
+          const firstPlayable = incomingTracks.find((t) => Boolean(t.audioUrl)) ?? incomingTracks[0];
+          if (firstPlayable) setCurrentTrackId(firstPlayable.id);
         }
         setLiveCatalogStatus('live');
       } else {
@@ -301,41 +471,34 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     } catch {
       setLiveCatalogStatus('offline');
     }
-  }, [settings.spotifyAccessToken, settings.customPodcastRssUrl]);
+  }, [settings.spotifyAccessToken, mergeTracksAndCache, mergeArtists]);
 
   useEffect(() => {
     void refreshLiveCatalog();
-  }, [refreshLiveCatalog]);
+    void refreshTrendingPodcasts();
+  }, [refreshLiveCatalog, refreshTrendingPodcasts]);
 
-  // Live 4-platform search helper
+  // 4. Unified 4-Platform Live Search
   const runLiveSearch = useCallback(
     async (
       query: string,
       platform: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' = 'all'
-    ): Promise<Track[]> => {
-      const found = await searchAllPlatformsLive(query, {
+    ): Promise<{ tracks: Track[]; artists: Artist[]; podcasts: PodcastShow[] }> => {
+      const res = await searchAllPlatformsLive(query, {
         platform,
         spotifyAccessToken: settings.spotifyAccessToken,
       });
-      if (found.length > 0) {
-        setTracks((prev) => {
-          const ids = new Set(prev.map((t) => t.id));
-          const additions = found.filter((t) => !ids.has(t.id));
-          return [...additions, ...prev];
-        });
-      }
-      return found;
+      if (res.tracks.length > 0) mergeTracksAndCache(res.tracks, true);
+      if (res.artists.length > 0) mergeArtists(res.artists);
+      return res;
     },
-    [settings.spotifyAccessToken]
+    [settings.spotifyAccessToken, mergeTracksAndCache, mergeArtists]
   );
 
-  // Auto-fetch REAL timestamped synced lyrics from LRCLIB whenever currentTrack changes
+  // 5. Real LRCLIB Synced Lyrics + SQLite Cache + Auto-Translation
   useEffect(() => {
     if (!currentTrack || currentTrack.isPodcast) return;
-    if (currentTrack.lyrics.length > 0 && currentTrack.lyricsLoadedFromApi) return;
-    if (currentTrack.lyrics.length > 2 && !currentTrack.id.startsWith('sp-') && !currentTrack.id.startsWith('yt-') && !currentTrack.id.startsWith('sc-')) {
-      return;
-    }
+    if (currentTrack.lyricsLoadedFromApi && currentTrack.lyrics.length > 0) return;
 
     let cancelled = false;
     setIsLoadingLyrics(true);
@@ -345,9 +508,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         if (lines.length > 0) {
           setTracks((prev) =>
             prev.map((t) =>
-              t.id === currentTrack.id
-                ? { ...t, lyrics: lines, lyricsLoadedFromApi: true }
-                : t
+              t.id === currentTrack.id ? { ...t, lyrics: lines, lyricsLoadedFromApi: true } : t
             )
           );
         }
@@ -359,9 +520,8 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     return () => {
       cancelled = true;
     };
-  }, [currentTrack]);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artistName, currentTrack?.isPodcast]);
 
-  // Auto-translate active track's live LRCLIB lyrics when user sets a non-original contentLanguage in Settings
   useEffect(() => {
     const lang = settings.contentLanguage;
     if (lang === 'original' || !currentTrack || currentTrack.lyrics.length === 0) return;
@@ -370,7 +530,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
 
     let cancelled = false;
     (async () => {
-      const sample = currentTrack.lyrics.slice(0, 16);
+      const sample = currentTrack.lyrics.slice(0, 20);
       const joined = sample.map((l) => l.original).join('\n');
       const translatedBlock = await translateTextLive(joined, lang);
       if (cancelled || !translatedBlock || translatedBlock === joined) return;
@@ -391,16 +551,15 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     return () => {
       cancelled = true;
     };
-  }, [currentTrack, settings.contentLanguage]);
+  }, [currentTrack?.id, currentTrack?.lyrics.length, settings.contentLanguage]);
 
-  // Initialize Note Shield live GitHub fetch on mount
+  // 6. Real Note Shield GitHub Fetcher
   const refreshNoteShield = useCallback(
     async (overrideUrl?: string) => {
       setNoteShieldScanning(true);
       try {
         const result = await fetchLiveNoteShieldNodes(overrideUrl ?? settings.customProxySubUrl);
-        const probed = await probeLiveLatency(result.nodes);
-        setNoteShieldNodes(probed);
+        setNoteShieldNodes(result.nodes);
         setNoteShieldSourceMode(result.sourceMode);
         setNoteShieldFetchedSources(result.fetchedFiles);
         setNoteShieldDuplicatesRemoved(result.duplicatesRemoved);
@@ -417,11 +576,19 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     void refreshNoteShield();
   }, [refreshNoteShield]);
 
+  const updateSettings = useCallback((patch: Partial<SonixSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      void sonixDb.setKV(KV_SETTINGS, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+
   const importCustomProxyInput = useCallback(
     async (input: string): Promise<number> => {
       const clean = input.trim();
       if (!clean) return 0;
-      if (/^https?:\/\//i.test(clean)) {
+      if (/^https?:\/\//i.test(clean) && !clean.includes('t.me/proxy')) {
         updateSettings({ customProxySubUrl: clean });
         await refreshNoteShield(clean);
         return noteShieldNodes.length;
@@ -440,10 +607,107 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
       }
       return parsed.nodes.length;
     },
-    [noteShieldNodes.length, refreshNoteShield]
+    [noteShieldNodes.length, refreshNoteShield, updateSettings]
   );
 
-  // Listen to Cross-Device BroadcastChannel handoffs
+  // 7. Audio Engine progress + Repeat/Shuffle auto-advance
+  const playTrack = useCallback(
+    (track: Track) => {
+      if (previewTimeoutRef.current) {
+        clearTimeout(previewTimeoutRef.current);
+        previewTimeoutRef.current = null;
+      }
+      const resolvedTrack = track.localFileUri ? { ...track, audioUrl: track.localFileUri } : track;
+      setTracks((prev) =>
+        prev.some((t) => t.id === resolvedTrack.id)
+          ? prev.map((t) => (t.id === resolvedTrack.id ? { ...t, playCount: t.playCount + 1 } : t))
+          : [{ ...resolvedTrack, playCount: 1 }, ...prev]
+      );
+      setCurrentTrackId(resolvedTrack.id);
+      setPositionSec(0);
+      setIsPlaying(true);
+      audioEngine.startTrack(resolvedTrack);
+
+      // If YouTube track lacks direct audioUrl, resolve real Piped/Invidious audio stream asynchronously!
+      if (resolvedTrack.platform === 'youtube' && resolvedTrack.youtubeId && !resolvedTrack.audioUrl) {
+        void resolveYouTubeStreamUrls(resolvedTrack.youtubeId).then((streams) => {
+          if (streams.audioUrl) {
+            setTracks((prev) =>
+              prev.map((t) =>
+                t.id === resolvedTrack.id
+                  ? { ...t, audioUrl: streams.audioUrl, videoStreamUrl: streams.videoUrl }
+                  : t
+              )
+            );
+          }
+        });
+      }
+    },
+    []
+  );
+
+  const nextTrack = useCallback(() => {
+    const activeList = tracks.filter((t) => !t.deletedAt && !t.inPrivateVault);
+    if (activeList.length === 0) return;
+    if (repeatMode === 'one' && currentTrack) {
+      playTrack(currentTrack);
+      return;
+    }
+    if (shuffleEnabled && activeList.length > 1) {
+      const candidates = activeList.filter((t) => t.id !== currentTrack?.id);
+      const picked = candidates[Math.floor(Math.random() * candidates.length)] ?? activeList[0];
+      playTrack(picked);
+      return;
+    }
+    const idx = currentTrack ? activeList.findIndex((t) => t.id === currentTrack.id) : -1;
+    const next = activeList[(idx + 1) % activeList.length] ?? activeList[0];
+    playTrack(next);
+  }, [tracks, currentTrack, playTrack, repeatMode, shuffleEnabled]);
+
+  const prevTrack = useCallback(() => {
+    const activeList = tracks.filter((t) => !t.deletedAt && !t.inPrivateVault);
+    if (activeList.length === 0) return;
+    const idx = currentTrack ? activeList.findIndex((t) => t.id === currentTrack.id) : 0;
+    const prev = activeList[(idx - 1 + activeList.length) % activeList.length] ?? activeList[0];
+    playTrack(prev);
+  }, [tracks, currentTrack, playTrack]);
+
+  useEffect(() => {
+    return audioEngine.subscribeProgress((pos, dur, playing) => {
+      setPositionSec(pos);
+      if (currentTrack && dur > 0 && Math.abs(dur - currentTrack.durationSec) > 3) {
+        setTracks((prev) =>
+          prev.map((t) => (t.id === currentTrack.id ? { ...t, durationSec: Math.round(dur) } : t))
+        );
+      }
+      if (!playing && pos === 0) {
+        if (repeatMode === 'one' && currentTrack) {
+          playTrack(currentTrack);
+        } else if (repeatMode === 'all') {
+          nextTrack();
+        } else {
+          setIsPlaying(false);
+        }
+      }
+    });
+  }, [currentTrack, repeatMode, playTrack, nextTrack]);
+
+  useEffect(() => {
+    if (!isPlaying || !currentTrack) return;
+    const timer = setInterval(() => {
+      const nativeTime = audioEngine.getCurrentNativeTime();
+      if (nativeTime && audioEngine.isUsingRealStream()) {
+        setPositionSec(nativeTime.currentTime);
+        return;
+      }
+      setPositionSec((prev) => {
+        const next = prev + 0.5 * eqState.playbackRate;
+        return next >= currentTrack.durationSec ? 0 : next;
+      });
+    }, 500);
+    return () => clearInterval(timer);
+  }, [isPlaying, currentTrack, eqState.playbackRate]);
+
   useEffect(() => {
     return crossDeviceSync.subscribe((payload) => {
       setCurrentTrackId(payload.trackId);
@@ -458,94 +722,29 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     });
   }, []);
 
-  // Subscribe to real HTMLAudioElement progress events on Web
-  useEffect(() => {
-    return audioEngine.subscribeProgress((pos, dur, playing) => {
-      setPositionSec(pos);
-      if (dur > 0 && Math.abs(dur - currentTrack.durationSec) > 3) {
-        setTracks((prev) =>
-          prev.map((t) => (t.id === currentTrack.id ? { ...t, durationSec: Math.round(dur) } : t))
-        );
-      }
-      if (!playing && pos === 0) {
-        setIsPlaying(false);
-      }
-    });
-  }, [currentTrack.id, currentTrack.durationSec]);
-
-  // Fallback / Native progress ticker when playing via expo-audio or embedded player
-  useEffect(() => {
-    if (!isPlaying) return;
-    const timer = setInterval(() => {
-      const nativeTime = audioEngine.getCurrentNativeTime();
-      if (nativeTime && audioEngine.isUsingRealStream()) {
-        setPositionSec(nativeTime.currentTime);
-        return;
-      }
-      setPositionSec((prev) => {
-        const next = prev + 0.5 * eqState.playbackRate;
-        return next >= currentTrack.durationSec ? 0 : next;
-      });
-    }, 500);
-    return () => clearInterval(timer);
-  }, [isPlaying, currentTrack.durationSec, eqState.playbackRate]);
-
-  const updateSettings = useCallback((patch: Partial<SonixSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...patch };
-      void AsyncStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(next)).catch(() => {});
-      return next;
-    });
-  }, []);
-
-  const playTrack = useCallback((track: Track) => {
-    if (previewTimeoutRef.current) {
-      clearTimeout(previewTimeoutRef.current);
-      previewTimeoutRef.current = null;
-    }
-    setTracks((prev) => (prev.some((t) => t.id === track.id) ? prev : [track, ...prev]));
-    setCurrentTrackId(track.id);
-    setPositionSec(0);
-    setIsPlaying(true);
-    audioEngine.startTrack(track);
-  }, []);
-
   const togglePlayPause = useCallback(() => {
+    if (!currentTrack) return;
     setIsPlaying((prev) => {
       if (prev) {
         audioEngine.pause();
         return false;
-      } else {
-        audioEngine.resume();
-        if (!audioEngine.getCurrentNativeTime()) {
-          audioEngine.startTrack(currentTrack);
-        }
-        return true;
       }
+      audioEngine.resume();
+      if (!audioEngine.getCurrentNativeTime()) {
+        audioEngine.startTrack(currentTrack);
+      }
+      return true;
     });
   }, [currentTrack]);
 
-  const nextTrack = useCallback(() => {
-    const activeList = tracks.filter((t) => !t.deletedAt && !t.inPrivateVault);
-    const idx = activeList.findIndex((t) => t.id === currentTrack.id);
-    const next = activeList[(idx + 1) % activeList.length] ?? tracks[0];
-    playTrack(next);
-  }, [tracks, currentTrack, playTrack]);
-
-  const prevTrack = useCallback(() => {
-    const activeList = tracks.filter((t) => !t.deletedAt && !t.inPrivateVault);
-    const idx = activeList.findIndex((t) => t.id === currentTrack.id);
-    const prev = activeList[(idx - 1 + activeList.length) % activeList.length] ?? tracks[0];
-    playTrack(prev);
-  }, [tracks, currentTrack, playTrack]);
-
   const seekTo = useCallback(
     (sec: number) => {
+      if (!currentTrack) return;
       const clamped = Math.max(0, Math.min(currentTrack.durationSec, sec));
       setPositionSec(clamped);
       audioEngine.seekTo(clamped);
     },
-    [currentTrack.durationSec]
+    [currentTrack]
   );
 
   const previewTrack15s = useCallback(
@@ -559,21 +758,403 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     [playTrack]
   );
 
-  const toggleFavorite = useCallback((trackId: string) => {
-    setFavoriteIds((prev) => {
-      const next = prev.includes(trackId)
-        ? prev.filter((id) => id !== trackId)
-        : [trackId, ...prev];
-      void AsyncStorage.setItem(STORAGE_KEY_FAVORITES, JSON.stringify(next)).catch(() => {});
-      return next;
-    });
+  const toggleShuffle = useCallback(() => setShuffleEnabled((s) => !s), []);
+  const cycleRepeatMode = useCallback(() => {
+    setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'));
   }, []);
 
-  const toggleFollowArtist = useCallback((artistId: string) => {
-    setArtists((prev) =>
-      prev.map((a) => (a.id === artistId ? { ...a, followed: !a.followed } : a))
-    );
+  // 8. REAL SQLite Custom Playlist CRUD
+  const createPlaylist = useCallback(
+    async (name: string, description = '', coverColor = '#0EA5E9'): Promise<Playlist> => {
+      const cleanName = name.trim() || 'Untitled Playlist';
+      const created: Playlist = {
+        id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: cleanName,
+        description: description.trim(),
+        coverColor,
+        trackIds: [],
+        createdAt: new Date().toISOString(),
+      };
+      setPlaylists((prev) => [created, ...prev]);
+      await sonixDb.upsertPlaylist(created);
+      return created;
+    },
+    []
+  );
+
+  const deletePlaylist = useCallback(async (playlistId: string) => {
+    setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+    await sonixDb.deletePlaylist(playlistId);
   }, []);
+
+  const addTrackToPlaylist = useCallback(
+    async (track: Track, playlistId: string) => {
+      mergeTracksAndCache([track], false);
+      let updatedIds: string[] = [];
+      setPlaylists((prev) =>
+        prev.map((pl) => {
+          if (pl.id !== playlistId) return pl;
+          updatedIds = pl.trackIds.includes(track.id) ? pl.trackIds : [...pl.trackIds, track.id];
+          return { ...pl, trackIds: updatedIds };
+        })
+      );
+      await sonixDb.setPlaylistTracks(playlistId, updatedIds);
+    },
+    [mergeTracksAndCache]
+  );
+
+  const removeTrackFromPlaylist = useCallback(async (trackId: string, playlistId: string) => {
+    let updatedIds: string[] = [];
+    setPlaylists((prev) =>
+      prev.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        updatedIds = pl.trackIds.filter((id) => id !== trackId);
+        return { ...pl, trackIds: updatedIds };
+      })
+    );
+    await sonixDb.setPlaylistTracks(playlistId, updatedIds);
+  }, []);
+
+  const reorderPlaylistTrack = useCallback(
+    async (playlistId: string, trackId: string, direction: 'up' | 'down') => {
+      let updatedIds: string[] = [];
+      setPlaylists((prev) =>
+        prev.map((pl) => {
+          if (pl.id !== playlistId) return pl;
+          const arr = [...pl.trackIds];
+          const idx = arr.indexOf(trackId);
+          if (idx < 0) return pl;
+          const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+          if (swapIdx < 0 || swapIdx >= arr.length) return pl;
+          [arr[idx], arr[swapIdx]] = [arr[swapIdx], arr[idx]];
+          updatedIds = arr;
+          return { ...pl, trackIds: arr };
+        })
+      );
+      if (updatedIds.length > 0) {
+        await sonixDb.setPlaylistTracks(playlistId, updatedIds);
+      }
+    },
+    []
+  );
+
+  const moveOrCopyTrack = useCallback(
+    async (
+      trackId: string,
+      targetPlaylistId: string,
+      sourcePlaylistId: string | null,
+      mode: 'move' | 'copy'
+    ) => {
+      const toPersist: Array<{ id: string; trackIds: string[] }> = [];
+      setPlaylists((prev) =>
+        prev.map((pl) => {
+          if (pl.id === targetPlaylistId) {
+            const nextIds = pl.trackIds.includes(trackId) ? pl.trackIds : [...pl.trackIds, trackId];
+            toPersist.push({ id: pl.id, trackIds: nextIds });
+            return { ...pl, trackIds: nextIds };
+          }
+          if (mode === 'move' && sourcePlaylistId && pl.id === sourcePlaylistId && pl.id !== targetPlaylistId) {
+            const nextIds = pl.trackIds.filter((id) => id !== trackId);
+            toPersist.push({ id: pl.id, trackIds: nextIds });
+            return { ...pl, trackIds: nextIds };
+          }
+          return pl;
+        })
+      );
+      for (const item of toPersist) {
+        await sonixDb.setPlaylistTracks(item.id, item.trackIds);
+      }
+    },
+    []
+  );
+
+  // 9. REAL SQLite Artist Following + Immediate Latest Release Check for Home Notification Bell!
+  const isArtistFollowed = useCallback(
+    (artistId: string) => followedArtists.some((a) => a.id === artistId),
+    [followedArtists]
+  );
+
+  const toggleFollowArtist = useCallback(
+    async (artistOrId: Artist | string) => {
+      const artistObj =
+        typeof artistOrId === 'string'
+          ? artists.find((a) => a.id === artistOrId)
+          : artistOrId;
+      if (!artistObj) return;
+
+      const currentlyFollowed = followedArtists.some((a) => a.id === artistObj.id);
+      if (currentlyFollowed) {
+        setFollowedArtists((prev) => prev.filter((a) => a.id !== artistObj.id));
+        await sonixDb.removeFollowedArtist(artistObj.id);
+        if (artistObj.spotifyArtistId && settings.spotifyAccessToken) {
+          void syncSpotifyFollowArtist(artistObj.spotifyArtistId, settings.spotifyAccessToken, false);
+        }
+      } else {
+        const nextArtist: Artist = { ...artistObj, followed: true };
+        setFollowedArtists((prev) => [nextArtist, ...prev.filter((a) => a.id !== nextArtist.id)]);
+        await sonixDb.upsertFollowedArtist(nextArtist);
+        if (artistObj.spotifyArtistId && settings.spotifyAccessToken) {
+          void syncSpotifyFollowArtist(artistObj.spotifyArtistId, settings.spotifyAccessToken, true);
+        }
+        // Immediately check latest releases for this followed artist and surface in Home Notification Bell!
+        void searchSpotifyAndCatalogLive(artistObj.name, settings.spotifyAccessToken, 3).then((res) => {
+          if (res.tracks.length > 0) {
+            mergeTracksAndCache(res.tracks, false);
+            const latest = res.tracks[0];
+            setNotifications((prev) => [
+              {
+                id: `notif-art-${artistObj.id}-${Date.now()}`,
+                title: `${artistObj.name} — ${latest.title}`,
+                subtitle: `Following active • Latest release (${latest.releaseDate})`,
+                artistId: artistObj.id,
+                timestamp: 'Just now',
+                read: false,
+                type: 'release',
+              },
+              ...prev.slice(0, 19),
+            ]);
+          }
+        });
+      }
+    },
+    [artists, followedArtists, settings.spotifyAccessToken, mergeTracksAndCache]
+  );
+
+  // 10. REAL SQLite Podcast Subscription + RSS Episode Fetch + Notification Bell Check
+  const isPodcastSubscribed = useCallback(
+    (podcastId: string) => subscribedPodcasts.some((p) => p.id === podcastId),
+    [subscribedPodcasts]
+  );
+
+  const loadPodcastEpisodes = useCallback(
+    async (show: PodcastShow): Promise<Track[]> => {
+      const res = await fetchPodcastEpisodesFromRss(show.feedUrl, show);
+      if (res.episodes.length > 0) {
+        setPodcastEpisodesByFeed((prev) => ({ ...prev, [show.feedUrl]: res.episodes }));
+        mergeTracksAndCache(res.episodes.slice(0, 8), false);
+      }
+      return res.episodes;
+    },
+    [mergeTracksAndCache]
+  );
+
+  const toggleSubscribePodcast = useCallback(
+    async (show: PodcastShow) => {
+      const exists = subscribedPodcasts.some((p) => p.id === show.id);
+      if (exists) {
+        setSubscribedPodcasts((prev) => prev.filter((p) => p.id !== show.id));
+        await sonixDb.removeFollowedPodcast(show.id);
+      } else {
+        const sub: PodcastShow = { ...show, subscribed: true, subscribedAt: new Date().toISOString() };
+        setSubscribedPodcasts((prev) => [sub, ...prev.filter((p) => p.id !== sub.id)]);
+        await sonixDb.upsertFollowedPodcast(sub);
+        // Immediately fetch newest RSS episodes & push into Notification Bell!
+        void loadPodcastEpisodes(sub).then((eps) => {
+          if (eps[0]) {
+            setNotifications((prev) => [
+              {
+                id: `notif-pod-${sub.id}-${Date.now()}`,
+                title: `${sub.title}: ${eps[0].title}`,
+                subtitle: `Subscribed Podcast • Newest episode (${eps[0].releaseDate})`,
+                timestamp: 'Just now',
+                read: false,
+                type: 'podcast',
+              },
+              ...prev.slice(0, 19),
+            ]);
+          }
+        });
+      }
+    },
+    [subscribedPodcasts, loadPodcastEpisodes]
+  );
+
+  const importPodcastUrl = useCallback(
+    async (url: string): Promise<{ show: PodcastShow | null; count: number }> => {
+      const res = await resolveCastboxOrRssUrl(url);
+      if (res.show) {
+        const sub: PodcastShow = { ...res.show, subscribed: true, subscribedAt: new Date().toISOString() };
+        setSubscribedPodcasts((prev) => [sub, ...prev.filter((p) => p.id !== sub.id)]);
+        await sonixDb.upsertFollowedPodcast(sub);
+        if (res.episodes.length > 0) {
+          setPodcastEpisodesByFeed((prev) => ({ ...prev, [sub.feedUrl]: res.episodes }));
+          mergeTracksAndCache(res.episodes.slice(0, 10), false);
+        }
+        return { show: sub, count: res.episodes.length };
+      }
+      return { show: null, count: 0 };
+    },
+    [mergeTracksAndCache]
+  );
+
+  const importPodcastOpml = useCallback(async (opmlXml: string): Promise<number> => {
+    const parsed = parseOpmlPodcasts(opmlXml);
+    for (const show of parsed) {
+      await sonixDb.upsertFollowedPodcast(show);
+    }
+    if (parsed.length > 0) {
+      setSubscribedPodcasts((prev) => {
+        const map = new Map(prev.map((p) => [p.feedUrl, p]));
+        for (const p of parsed) if (!map.has(p.feedUrl)) map.set(p.feedUrl, p);
+        return Array.from(map.values());
+      });
+    }
+    return parsed.length;
+  }, []);
+
+  const exportSubscribedOpml = useCallback(
+    () => exportPodcastsToOpml(subscribedPodcasts),
+    [subscribedPodcasts]
+  );
+
+  // 11. Real Local Android Music Scanner
+  const scanLocalDeviceAudio = useCallback(async (): Promise<string> => {
+    setIsScanningLocal(true);
+    try {
+      const res = await scanDeviceLocalAudio();
+      setLocalScanMessage(res.message);
+      if (res.tracks.length > 0) {
+        mergeTracksAndCache(res.tracks, true);
+      }
+      return res.message;
+    } finally {
+      setIsScanningLocal(false);
+    }
+  }, [mergeTracksAndCache]);
+
+  // 12. Real Spotify OAuth 2.0 PKCE + Library Sync
+  const connectSpotifyPKCE = useCallback(
+    async (clientId: string): Promise<{ ok: boolean; message: string }> => {
+      const cleanId = clientId.trim();
+      if (!cleanId) {
+        return { ok: false, message: 'Enter your Spotify Developer App Client ID first.' };
+      }
+      updateSettings({ spotifyClientId: cleanId });
+      try {
+        const tokenData = await loginSpotifyPKCE(cleanId);
+        if (!tokenData?.accessToken) {
+          return { ok: false, message: 'Spotify OAuth PKCE was cancelled or failed.' };
+        }
+        updateSettings({
+          spotifyAccessToken: tokenData.accessToken,
+          oauthConnections: { ...settings.oauthConnections, spotify: true },
+        });
+        return { ok: true, message: 'Connected to Spotify Web API via OAuth 2.0 PKCE!' };
+      } catch (err) {
+        return {
+          ok: false,
+          message: `Spotify OAuth error: ${err instanceof Error ? err.message : 'Check redirect URI sonix://spotify-callback'}`,
+        };
+      }
+    },
+    [settings.oauthConnections, updateSettings]
+  );
+
+  const syncSpotifyAccount = useCallback(async (): Promise<string> => {
+    if (!settings.spotifyAccessToken.trim()) {
+      return 'Connect Spotify via OAuth PKCE or paste a Bearer token first.';
+    }
+    const { playlists: spPlaylists, likedTracks } = await syncSpotifyUserLibrary(settings.spotifyAccessToken);
+    if (likedTracks.length > 0) {
+      mergeTracksAndCache(likedTracks, true);
+      setFavoriteIds((prev) => {
+        const merged = Array.from(new Set([...likedTracks.map((t) => t.id), ...prev]));
+        void sonixDb.setKV(KV_FAVORITES, JSON.stringify(merged));
+        return merged;
+      });
+    }
+    for (const pl of spPlaylists) {
+      await sonixDb.upsertPlaylist(pl);
+    }
+    if (spPlaylists.length > 0) {
+      setPlaylists((prev) => {
+        const map = new Map(prev.map((p) => [p.id, p]));
+        for (const p of spPlaylists) if (!map.has(p.id)) map.set(p.id, p);
+        return Array.from(map.values());
+      });
+    }
+    return `Synced ${spPlaylists.length} Spotify playlists & ${likedTracks.length} liked tracks!`;
+  }, [settings.spotifyAccessToken, mergeTracksAndCache]);
+
+  // 13. Real Permanent Downloads + 4-Language Offline Lyrics Auto-Translation + 4-Way Delete
+  const downloadTrackOffline = useCallback(
+    async (track: Track): Promise<boolean> => {
+      if (!track.audioUrl) return false;
+      setTracks((prev) =>
+        prev.map((t) => (t.id === track.id ? { ...t, downloadProgress: 5 } : t))
+      );
+      const res = await downloadTrackPermanently(track, (pct) => {
+        setTracks((prev) =>
+          prev.map((t) => (t.id === track.id ? { ...t, downloadProgress: pct } : t))
+        );
+      });
+      if (!res) {
+        setTracks((prev) =>
+          prev.map((t) => (t.id === track.id ? { ...t, downloadProgress: undefined } : t))
+        );
+        return false;
+      }
+
+      // Auto-translate synced lyrics into all 4 languages (EN / FA / AR / ZH) and cache in SQLite!
+      let enrichedLyrics = track.lyrics;
+      if (settings.autoTranslate4OnDownload && !track.isPodcast) {
+        const baseLyrics =
+          track.lyrics.length > 0 ? track.lyrics : await fetchLiveSyncedLyrics(track.title, track.artistName);
+        if (baseLyrics.length > 0) {
+          enrichedLyrics = await autoTranslateLyricsAll4Languages(track.title, track.artistName, baseLyrics);
+        }
+      }
+
+      const updated: Track = {
+        ...track,
+        localFileUri: res.localUri,
+        offlineDownloaded: true,
+        downloadProgress: 100,
+        lyrics: enrichedLyrics,
+        lyricsLoadedFromApi: enrichedLyrics.length > 0,
+      };
+      setTracks((prev) => prev.map((t) => (t.id === track.id ? updated : t)));
+      void sonixDb.upsertCachedTracks([updated]);
+      return true;
+    },
+    [settings.autoTranslate4OnDownload]
+  );
+
+  const toggleOfflineDownload = useCallback(
+    (trackId: string) => {
+      const target = tracks.find((t) => t.id === trackId);
+      if (!target) return;
+      if (target.offlineDownloaded) {
+        void deleteLocalDownloadFile(trackId, target.localFileUri);
+        setTracks((prev) =>
+          prev.map((t) =>
+            t.id === trackId
+              ? { ...t, offlineDownloaded: false, localFileUri: undefined, downloadProgress: undefined }
+              : t
+          )
+        );
+      } else {
+        void downloadTrackOffline(target);
+      }
+    },
+    [tracks, downloadTrackOffline]
+  );
+
+  const toggleFavorite = useCallback(
+    (trackId: string) => {
+      const target = tracks.find((t) => t.id === trackId);
+      setFavoriteIds((prev) => {
+        const willLike = !prev.includes(trackId);
+        const next = willLike ? [trackId, ...prev] : prev.filter((id) => id !== trackId);
+        void sonixDb.setKV(KV_FAVORITES, JSON.stringify(next)).catch(() => {});
+        if (target?.spotifyId && settings.spotifyAccessToken) {
+          void syncSpotifyLikeTrack(target.spotifyId, settings.spotifyAccessToken, willLike);
+        }
+        return next;
+      });
+    },
+    [tracks, settings.spotifyAccessToken]
+  );
 
   const markAllNotificationsRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
@@ -581,25 +1162,23 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
 
   const togglePinItem = useCallback((id: string) => {
     setPinnedIds((prev) => {
-      if (prev.includes(id)) return prev.filter((item) => item !== id);
-      if (prev.length >= 5) return [...prev.slice(1), id];
-      return [...prev, id];
+      const next = prev.includes(id)
+        ? prev.filter((item) => item !== id)
+        : prev.length >= 5
+          ? [...prev.slice(1), id]
+          : [...prev, id];
+      void sonixDb.setKV(KV_PINNED, JSON.stringify(next)).catch(() => {});
+      return next;
     });
   }, []);
 
   const importTrack = useCallback(
     (track: Track) => {
-      setTracks((prev) => [track, ...prev]);
+      mergeTracksAndCache([track], true);
       playTrack(track);
     },
-    [playTrack]
+    [mergeTracksAndCache, playTrack]
   );
-
-  const toggleOfflineDownload = useCallback((trackId: string) => {
-    setTracks((prev) =>
-      prev.map((t) => (t.id === trackId ? { ...t, offlineDownloaded: !t.offlineDownloaded } : t))
-    );
-  }, []);
 
   const toggleKeepForever = useCallback((trackId: string) => {
     setTracks((prev) =>
@@ -614,84 +1193,76 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   const deleteTrack4Way = useCallback(
-    (trackId: string, mode: DeleteMode, playlistId?: string) => {
+    async (trackId: string, mode: DeleteMode, playlistId?: string) => {
       const target = tracks.find((t) => t.id === trackId);
       if (target?.keepForever && mode !== 'playlist-only') return;
+
       if (mode === 'playlist-only' && playlistId) {
-        setPlaylists((prev) =>
-          prev.map((pl) =>
-            pl.id === playlistId
-              ? { ...pl, trackIds: pl.trackIds.filter((id) => id !== trackId) }
-              : pl
-          )
-        );
+        await removeTrackFromPlaylist(trackId, playlistId);
       } else if (mode === 'offline-cache') {
+        await deleteLocalDownloadFile(trackId, target?.localFileUri);
         setTracks((prev) =>
-          prev.map((t) => (t.id === trackId ? { ...t, offlineDownloaded: false } : t))
+          prev.map((t) =>
+            t.id === trackId
+              ? { ...t, offlineDownloaded: false, localFileUri: undefined, downloadProgress: undefined }
+              : t
+          )
         );
       } else if (mode === 'trash-30d') {
         setTracks((prev) =>
           prev.map((t) => (t.id === trackId ? { ...t, deletedAt: Date.now() } : t))
         );
       } else if (mode === 'permanent') {
+        await deleteLocalDownloadFile(trackId, target?.localFileUri);
         setTracks((prev) => prev.filter((t) => t.id !== trackId));
       }
     },
-    [tracks]
+    [tracks, removeTrackFromPlaylist]
   );
 
   const restoreFromTrash = useCallback((trackId: string) => {
     setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, deletedAt: null } : t)));
   }, []);
 
-  const moveOrCopyTrack = useCallback(
-    (trackId: string, targetPlaylistId: string, sourcePlaylistId: string | null, mode: 'move' | 'copy') => {
-      setPlaylists((prev) =>
-        prev.map((pl) => {
-          if (pl.id === targetPlaylistId && !pl.trackIds.includes(trackId)) {
-            return { ...pl, trackIds: [...pl.trackIds, trackId] };
-          }
-          if (mode === 'move' && sourcePlaylistId && pl.id === sourcePlaylistId && pl.id !== targetPlaylistId) {
-            return { ...pl, trackIds: pl.trackIds.filter((id) => id !== trackId) };
-          }
-          return pl;
-        })
-      );
-    },
-    []
-  );
-
   const saveVocabWord = useCallback(
     (word: string, translation: string, lang: ContentLanguage) => {
-      setVocabDeck((prev) => [
-        {
-          id: `voc-${Date.now()}`,
-          word,
-          translation,
-          language: lang,
-          trackTitle: currentTrack.title,
-          savedAt: new Date().toLocaleTimeString(),
-        },
-        ...prev,
-      ]);
+      setVocabDeck((prev) => {
+        const next: VocabItem[] = [
+          {
+            id: `voc-${Date.now()}`,
+            word,
+            translation,
+            language: lang,
+            trackTitle: currentTrack?.title || 'Track',
+            savedAt: new Date().toLocaleTimeString(),
+          },
+          ...prev,
+        ];
+        void sonixDb.setKV(KV_VOCAB, JSON.stringify(next)).catch(() => {});
+        return next;
+      });
     },
-    [currentTrack.title]
+    [currentTrack?.title]
   );
 
   const saveLyricQuote = useCallback(
     (text: string) => {
-      setQuoteVault((prev) => [
-        {
-          id: `qt-${Date.now()}`,
-          text,
-          trackTitle: currentTrack.title,
-          artistName: currentTrack.artistName,
-          savedAt: new Date().toLocaleTimeString(),
-        },
-        ...prev,
-      ]);
+      setQuoteVault((prev) => {
+        const next: QuoteItem[] = [
+          {
+            id: `qt-${Date.now()}`,
+            text,
+            trackTitle: currentTrack?.title || 'Track',
+            artistName: currentTrack?.artistName || 'Artist',
+            savedAt: new Date().toLocaleTimeString(),
+          },
+          ...prev,
+        ];
+        void sonixDb.setKV(KV_QUOTES, JSON.stringify(next)).catch(() => {});
+        return next;
+      });
     },
-    [currentTrack.title, currentTrack.artistName]
+    [currentTrack?.title, currentTrack?.artistName]
   );
 
   const updateEq = useCallback((patch: Partial<AudioEqState>) => {
@@ -704,27 +1275,25 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
 
   const applyEqPreset = useCallback((preset: AudioEqState['preset']) => {
     setEqState((prev) => {
-      const next: AudioEqState = {
-        ...prev,
-        preset,
-        bands: [...EQ_PRESETS[preset]],
-      };
+      const next: AudioEqState = { ...prev, preset, bands: [...EQ_PRESETS[preset]] };
       audioEngine.applyEq(next);
       return next;
     });
   }, []);
 
-  const toggleNoteShield = useCallback(() => {
-    setNoteShieldConnected((prev) => !prev);
-  }, []);
+  const setVoiceBoostEnabled = useCallback(
+    (enabled: boolean) => {
+      setVoiceBoostEnabledState(enabled);
+      applyEqPreset(enabled ? 'Vocal Clarity' : 'Crystal Flat');
+    },
+    [applyEqPreset]
+  );
 
+  const toggleNoteShield = useCallback(() => setNoteShieldConnected((p) => !p), []);
   const emergencySwitchNode = useCallback(() => {
     setNoteShieldConnected(true);
-    setActiveNodeIndex((prev) =>
-      noteShieldNodes.length > 0 ? (prev + 1) % noteShieldNodes.length : 0
-    );
+    setActiveNodeIndex((prev) => (noteShieldNodes.length > 0 ? (prev + 1) % noteShieldNodes.length : 0));
   }, [noteShieldNodes.length]);
-
   const selectNoteShieldNode = useCallback((index: number) => {
     setActiveNodeIndex(index);
     setNoteShieldConnected(true);
@@ -733,7 +1302,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
   const handoffToDevice = useCallback(
     (deviceId: string) => {
       const device = syncedDevices.find((d) => d.id === deviceId);
-      if (!device) return;
+      if (!device || !currentTrack) return;
       crossDeviceSync.broadcastHandoff({
         senderDevice: device.name,
         trackId: currentTrack.id,
@@ -756,9 +1325,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
   );
 
   const updateDeviceProfile = useCallback((deviceId: string, patch: Partial<SyncedDevice>) => {
-    setSyncedDevices((prev) =>
-      prev.map((d) => (d.id === deviceId ? { ...d, ...patch } : d))
-    );
+    setSyncedDevices((prev) => prev.map((d) => (d.id === deviceId ? { ...d, ...patch } : d)));
   }, []);
 
   const activeNode = noteShieldNodes[activeNodeIndex] ?? null;
@@ -772,7 +1339,11 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
       value={{
         tracks,
         artists,
+        followedArtists,
         playlists,
+        trendingPodcasts,
+        subscribedPodcasts,
+        podcastEpisodesByFeed,
         notifications,
         unreadNotificationCount,
         favoriteIds,
@@ -780,12 +1351,24 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         vocabDeck,
         quoteVault,
         liveCatalogStatus,
-        refreshLiveCatalog,
-        runLiveSearch,
+        isScanningLocal,
+        localScanMessage,
         isLoadingLyrics,
+        voiceBoostEnabled,
+        setVoiceBoostEnabled,
+        refreshLiveCatalog,
+        refreshTrendingPodcasts,
+        runLiveSearch,
+        scanLocalDeviceAudio,
+        connectSpotifyPKCE,
+        syncSpotifyAccount,
         currentTrack,
         isPlaying,
         positionSec,
+        shuffleEnabled,
+        repeatMode,
+        toggleShuffle,
+        cycleRepeatMode,
         floatingLyricsOpen,
         setFloatingLyricsOpen,
         playTrack,
@@ -794,17 +1377,32 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         prevTrack,
         seekTo,
         previewTrack15s,
-        toggleFavorite,
+        playlistPickerTrack,
+        openPlaylistPicker: setPlaylistPickerTrack,
+        createPlaylist,
+        deletePlaylist,
+        addTrackToPlaylist,
+        removeTrackFromPlaylist,
+        reorderPlaylistTrack,
+        moveOrCopyTrack,
         toggleFollowArtist,
+        isArtistFollowed,
+        toggleSubscribePodcast,
+        isPodcastSubscribed,
+        loadPodcastEpisodes,
+        importPodcastUrl,
+        importPodcastOpml,
+        exportSubscribedOpml,
+        toggleFavorite,
         markAllNotificationsRead,
         togglePinItem,
         importTrack,
+        downloadTrackOffline,
         toggleOfflineDownload,
         toggleKeepForever,
         togglePrivateVault,
         deleteTrack4Way,
         restoreFromTrash,
-        moveOrCopyTrack,
         saveVocabWord,
         saveLyricQuote,
         settings,

@@ -802,3 +802,109 @@ export function QrCodeSvg({
     </View>
   );
 }
+
+/** Tab 4 — Dedicated Podcasts Musical-Note Broadcast Mic Icon */
+export function TabPodcastsNoteIcon({ size = 24, color = '#FFFFFF', filled = false }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect
+        x="9"
+        y="3.5"
+        width="6"
+        height="10.5"
+        rx="3"
+        fill={filled ? color : 'none'}
+        stroke={color}
+        strokeWidth={1.9}
+      />
+      <Path
+        d="M5.5 11.2A6.5 6.5 0 0 0 18.5 11.2"
+        stroke={color}
+        strokeWidth={1.9}
+        strokeLinecap="round"
+      />
+      <Line x1="12" y1="17.7" x2="12" y2="21" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Line x1="8.5" y1="21" x2="15.5" y2="21" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Path d="M3.2 8.2A9.5 9.5 0 0 0 3.2 14.2" stroke={color} strokeWidth={1.5} strokeLinecap="round" opacity={0.75} />
+      <Path d="M20.8 8.2A9.5 9.5 0 0 1 20.8 14.2" stroke={color} strokeWidth={1.5} strokeLinecap="round" opacity={0.75} />
+    </Svg>
+  );
+}
+
+export function PlusCircleIcon({ size = 18, color = '#38BDF8' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx="12" cy="12" r="9" stroke={color} strokeWidth={1.9} />
+      <Line x1="12" y1="8" x2="12" y2="16" stroke={color} strokeWidth={2} strokeLinecap="round" />
+      <Line x1="8" y1="12" x2="16" y2="12" stroke={color} strokeWidth={2} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function ShuffleIcon({ size = 18, color = '#FFFFFF' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Polyline points="16 3 21 3 21 8" stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+      <Line x1="4" y1="20" x2="21" y2="3" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Polyline points="21 16 21 21 16 21" stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+      <Line x1="15" y1="15" x2="21" y2="21" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Line x1="4" y1="4" x2="9" y2="9" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function RepeatIcon({ size = 18, color = '#FFFFFF', one = false }: IconProps & { one?: boolean }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Polyline points="17 2 21 6 17 10" stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M3 11V9A3 3 0 0 1 6 6H21" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Polyline points="7 22 3 18 7 14" stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M21 13V15A3 3 0 0 1 18 18H3" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      {one && <Circle cx="12" cy="12" r="2.2" fill={color} />}
+    </Svg>
+  );
+}
+
+export function QueueListIcon({ size = 18, color = '#FFFFFF' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Line x1="4" y1="6" x2="20" y2="6" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Line x1="4" y1="12" x2="14" y2="12" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Line x1="4" y1="18" x2="11" y2="18" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Polygon points="16,13 21,16 16,19" fill={color} />
+    </Svg>
+  );
+}
+
+export function DownloadIcon({ size = 17, color = '#38BDF8' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Line x1="12" y1="4" x2="12" y2="15" stroke={color} strokeWidth={2} strokeLinecap="round" />
+      <Polyline points="7.5 11 12 15.5 16.5 11" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M4 17.5V19A1.5 1.5 0 0 0 5.5 20.5H18.5A1.5 1.5 0 0 0 20 19V17.5" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function FolderMusicIcon({ size = 17, color = '#38BDF8' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M3 7A2 2 0 0 1 5 5H9.5L11.5 7.5H19A2 2 0 0 1 21 9.5V18A2 2 0 0 1 19 20H5A2 2 0 0 1 3 18V7Z" stroke={color} strokeWidth={1.8} strokeLinejoin="round" />
+      <Circle cx="11" cy="15.5" r="1.6" fill={color} />
+      <Path d="M12.6 15.5V10.5L16 11.4" stroke={color} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+export function ShareExternalIcon({ size = 17, color = '#FFFFFF' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx="18" cy="5.5" r="2.5" stroke={color} strokeWidth={1.9} />
+      <Circle cx="6" cy="12" r="2.5" stroke={color} strokeWidth={1.9} />
+      <Circle cx="18" cy="18.5" r="2.5" stroke={color} strokeWidth={1.9} />
+      <Line x1="8.2" y1="10.8" x2="15.8" y2="6.7" stroke={color} strokeWidth={1.8} />
+      <Line x1="8.2" y1="13.2" x2="15.8" y2="17.3" stroke={color} strokeWidth={1.8} />
+    </Svg>
+  );
+}
+

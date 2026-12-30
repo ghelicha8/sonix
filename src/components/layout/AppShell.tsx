@@ -28,14 +28,15 @@ import {
   TabArtistsNoteIcon,
   TabHomeNoteIcon,
   TabLibraryNoteIcon,
-  TabLyricsNoteIcon,
+  TabPodcastsNoteIcon,
   TabSearchNoteIcon,
 } from '../icons/MusicalNoteIcons';
+import { AddToPlaylistModal } from '../ui/AddToPlaylistModal';
 import { AmbientBackground } from '../ui/AmbientBackground';
 import { AnimatedPressable } from '../ui/AnimatedPressable';
 import { HeartBeatButton, TrackCoverArt } from '../ui/SonixPrimitives';
 
-export const SAFE_SCROLL_PADDING_BOTTOM = 152;
+export const SAFE_SCROLL_PADDING_BOTTOM = 175;
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -112,37 +113,37 @@ export function AppShell({ children }: AppShellProps) {
     (isWebWideScreen && settings.previewViewport === 'desktop') ||
     (Platform.OS !== 'web' && formFactor.useNavigationRail);
 
-  const activeTabKey =
+  const activeTabKey: 'home' | 'artists' | 'search' | 'podcasts' | 'library' =
     pathname.startsWith('/artists')
       ? 'artists'
       : pathname.startsWith('/search')
         ? 'search'
-        : pathname.startsWith('/lyrics')
-          ? 'lyrics'
+        : pathname.startsWith('/podcasts')
+          ? 'podcasts'
           : pathname.startsWith('/library')
             ? 'library'
             : 'home';
 
   const currentTabTitle = t.tabs[activeTabKey];
 
-  // Single-tap opens Note Shield INSTANTLY (zero delay); long-press switches emergency server!
   const handleNoteShieldOpen = () => {
     router.push('/note-shield');
   };
 
   const handleNoteShieldEmergencySwitch = () => {
     emergencySwitchNode();
-    setShieldToast('Emergency Switch -> Next Verified Node');
+    setShieldToast('Emergency Switch -> Next Healthy Relay');
     setTimeout(() => setShieldToast(null), 1800);
   };
 
   const navTokens = getSurfaceTokens(uiStyle, palette, {
     variant: 'card',
-    elevated: true,
+    elevated: false,
     allowHeavyBlur: formFactor.allowRealtimeBlur,
   });
 
   const activeLyricLine = (() => {
+    if (!currentTrack) return '';
     const lines = currentTrack.lyrics;
     if (!lines.length) return currentTrack.title;
     let chosen = lines[0];
@@ -153,10 +154,11 @@ export function AppShell({ children }: AppShellProps) {
     return lang === 'original' ? chosen.original : chosen[lang] || chosen.original;
   })();
 
+  // New Strict 5-Tab Musical-Note Architecture: Home | Artists | Search | Podcasts | Library
   const navItems: Array<{
-    key: 'home' | 'artists' | 'search' | 'lyrics' | 'library';
+    key: 'home' | 'artists' | 'search' | 'podcasts' | 'library';
     label: string;
-    href: '/' | '/artists' | '/search' | '/lyrics' | '/library';
+    href: '/' | '/artists' | '/search' | '/podcasts' | '/library';
     renderIcon: (active: boolean, color: string) => React.ReactNode;
     isCenter?: boolean;
   }> = [
@@ -180,10 +182,10 @@ export function AppShell({ children }: AppShellProps) {
       renderIcon: (_active, color) => <TabSearchNoteIcon size={27} color={color} />,
     },
     {
-      key: 'lyrics',
-      label: t.tabs.lyrics,
-      href: '/lyrics',
-      renderIcon: (active, color) => <TabLyricsNoteIcon size={23} color={color} filled={active} />,
+      key: 'podcasts',
+      label: t.tabs.podcasts,
+      href: '/podcasts',
+      renderIcon: (active, color) => <TabPodcastsNoteIcon size={23} color={color} filled={active} />,
     },
     {
       key: 'library',
@@ -193,10 +195,20 @@ export function AppShell({ children }: AppShellProps) {
     },
   ];
 
-  const isLiked = favoriteIds.includes(currentTrack.id);
-  const progressPct = Math.min(100, (positionSec / Math.max(1, currentTrack.durationSec)) * 100);
+  const isLiked = currentTrack ? favoriteIds.includes(currentTrack.id) : false;
+  const progressPct = currentTrack
+    ? Math.min(100, (positionSec / Math.max(1, currentTrack.durationSec)) * 100)
+    : 0;
   const shieldColor = noteShieldConnected ? palette.success : palette.danger;
-  const pingLabel = noteShieldConnected && activeNode ? `${activeNode.pingMs}ms` : 'OFF';
+  const pingLabel =
+    noteShieldConnected && activeNode
+      ? activeNode.pingMs > 0
+        ? `${activeNode.pingMs}ms`
+        : 'ON'
+      : 'OFF';
+
+  const obsidianSurface = palette.isDark ? 'rgba(11, 17, 32, 0.96)' : 'rgba(248, 250, 252, 0.97)';
+  const headerSurface = palette.isDark ? 'rgba(11, 17, 32, 0.94)' : 'rgba(248, 250, 252, 0.95)';
 
   const appViewportContent = (
     <View style={[styles.viewportRoot, { backgroundColor: palette.background }]}>
@@ -219,7 +231,7 @@ export function AppShell({ children }: AppShellProps) {
               <View>
                 <Text style={[styles.brandName, { color: palette.text }]}>SONIX</Text>
                 <Text style={{ fontSize: 10, fontWeight: '700', color: palette.primary }}>
-                  GOD-MODE • {formFactor.formFactor.toUpperCase()}
+                  REAL AUDIO • v2.1
                 </Text>
               </View>
             </View>
@@ -277,10 +289,7 @@ export function AppShell({ children }: AppShellProps) {
               <AnimatedPressable
                 onPress={handleNoteShieldOpen}
                 onLongPress={handleNoteShieldEmergencySwitch}
-                style={[
-                  styles.sidebarNavItem,
-                  isRTL && { flexDirection: 'row-reverse' },
-                ]}
+                style={[styles.sidebarNavItem, isRTL && { flexDirection: 'row-reverse' }]}
               >
                 <MusicalNoteShieldIcon size={21} color={shieldColor} accent={palette.primary} />
                 <Text style={{ fontSize: 13, fontWeight: '700', color: palette.textMuted }}>
@@ -292,14 +301,14 @@ export function AppShell({ children }: AppShellProps) {
         )}
 
         <View style={{ flex: 1, position: 'relative' }}>
-          {/* Persistent Top Header Bar */}
+          {/* Clean Persistent Top Header Bar (No debug subtitle, full Safe-Area insets) */}
           <View
             style={[
               styles.topHeader,
               {
-                paddingTop: Math.max(10, insets.top + 4),
+                paddingTop: Math.max(12, insets.top + 8),
                 borderBottomColor: palette.border,
-                backgroundColor: palette.surfaceGlass,
+                backgroundColor: headerSurface,
               },
               Platform.OS === 'web'
                 ? ({
@@ -312,14 +321,9 @@ export function AppShell({ children }: AppShellProps) {
           >
             <View style={[styles.headerStart, isRTL && { flexDirection: 'row-reverse' }]}>
               <SonixCrystalLogo size={32} />
-              <View>
-                <Text style={[styles.headerTitle, { color: palette.text }]} numberOfLines={1}>
-                  {currentTabTitle}
-                </Text>
-                <Text style={{ fontSize: 10, fontWeight: '700', color: palette.primary }}>
-                  {settings.dynamicCoverTheme ? 'Cover Theme ON' : uiStyle}
-                </Text>
-              </View>
+              <Text style={[styles.headerTitle, { color: palette.text }]} numberOfLines={1}>
+                {currentTabTitle}
+              </Text>
             </View>
 
             <View style={[styles.headerActions, isRTL && { flexDirection: 'row-reverse' }]}>
@@ -415,7 +419,7 @@ export function AppShell({ children }: AppShellProps) {
           </View>
 
           {shieldToast && (
-            <View style={[styles.toastBanner, { backgroundColor: palette.primary }]}>
+            <View pointerEvents="none" style={[styles.toastBanner, { backgroundColor: palette.primary }]}>
               <BoltIcon size={14} color={palette.textOnPrimary} />
               <Text style={{ color: palette.textOnPrimary, fontWeight: '800', fontSize: 12 }}>
                 {shieldToast}
@@ -427,8 +431,12 @@ export function AppShell({ children }: AppShellProps) {
             <View
               style={[
                 styles.notifPopover,
-                applyWebStyle(navTokens.container, navTokens.webExtra),
-                { backgroundColor: palette.surfaceElevated },
+                {
+                  backgroundColor: obsidianSurface,
+                  borderColor: palette.primary,
+                  borderWidth: 1,
+                  borderRadius: 18,
+                },
               ]}
             >
               <View style={styles.notifHeader}>
@@ -439,34 +447,40 @@ export function AppShell({ children }: AppShellProps) {
                   <CloseIcon size={16} color={palette.primary} />
                 </AnimatedPressable>
               </View>
-              <ScrollView style={{ maxHeight: 220 }} keyboardShouldPersistTaps="handled">
-                {notifications.map((n) => (
-                  <AnimatedPressable
-                    key={n.id}
-                    onPress={() => {
-                      setNotifOpen(false);
-                      if (n.artistId) router.push(`/artist/${n.artistId}`);
-                    }}
-                    style={[styles.notifItem, { borderBottomColor: palette.border }]}
-                  >
-                    <Text style={{ color: palette.text, fontWeight: '700', fontSize: 13 }}>
-                      {n.title}
-                    </Text>
-                    <Text style={{ color: palette.textMuted, fontSize: 11.5, marginTop: 2 }}>
-                      {n.subtitle} • {n.timestamp}
-                    </Text>
-                  </AnimatedPressable>
-                ))}
+              <ScrollView style={{ maxHeight: 220 }} keyboardShouldPersistTaps="always">
+                {notifications.length === 0 ? (
+                  <Text style={{ color: palette.textMuted, fontSize: 12, paddingVertical: 10 }}>
+                    Follow any artist or subscribe to a podcast to receive live release & episode alerts here.
+                  </Text>
+                ) : (
+                  notifications.map((n) => (
+                    <AnimatedPressable
+                      key={n.id}
+                      onPress={() => {
+                        setNotifOpen(false);
+                        if (n.artistId) router.push(`/artist/${n.artistId}`);
+                      }}
+                      style={[styles.notifItem, { borderBottomColor: palette.border }]}
+                    >
+                      <Text style={{ color: palette.text, fontWeight: '700', fontSize: 13 }}>
+                        {n.title}
+                      </Text>
+                      <Text style={{ color: palette.textMuted, fontSize: 11.5, marginTop: 2 }}>
+                        {n.subtitle} • {n.timestamp}
+                      </Text>
+                    </AnimatedPressable>
+                  ))
+                )}
               </ScrollView>
             </View>
           )}
 
-          {floatingLyricsOpen && (
+          {floatingLyricsOpen && currentTrack && (
             <View
               style={[
                 styles.floatingLyricsBar,
                 {
-                  backgroundColor: palette.surfaceGlass,
+                  backgroundColor: obsidianSurface,
                   borderColor: palette.primary,
                 },
               ]}
@@ -491,110 +505,116 @@ export function AppShell({ children }: AppShellProps) {
 
           <View style={{ flex: 1 }}>{children}</View>
 
-          {/* Persistent Floating Mini-Player */}
-          <View
-            style={[
-              styles.miniPlayerWrap,
-              {
-                bottom: showDesktopSidebar ? 14 : Math.max(76, 68 + insets.bottom),
-              },
-            ]}
-          >
+          {/* High-Opacity Obsidian Floating Mini-Player (pointerEvents="box-none" wrapper, zero bleed) */}
+          {currentTrack && (
             <View
+              pointerEvents="box-none"
               style={[
-                styles.miniPlayer,
-                applyWebStyle(navTokens.container, {
-                  ...(navTokens.webExtra || {}),
-                  ...morphTransitionCss,
-                }),
+                styles.miniPlayerWrap,
+                {
+                  bottom: showDesktopSidebar ? 14 : Math.max(76, 70 + insets.bottom),
+                },
               ]}
             >
-              <View style={[styles.miniProgressBg, { backgroundColor: palette.border }]}>
-                <View
-                  style={[
-                    styles.miniProgressFill,
-                    { width: `${progressPct}%`, backgroundColor: palette.primary },
-                  ]}
-                />
-              </View>
+              <View
+                style={[
+                  styles.miniPlayer,
+                  {
+                    backgroundColor: obsidianSurface,
+                    borderColor: palette.primary,
+                    borderWidth: 1.2,
+                    borderRadius: 18,
+                  },
+                ]}
+              >
+                <View style={[styles.miniProgressBg, { backgroundColor: palette.border }]}>
+                  <View
+                    style={[
+                      styles.miniProgressFill,
+                      { width: `${progressPct}%`, backgroundColor: palette.primary },
+                    ]}
+                  />
+                </View>
 
-              <View style={[styles.miniRow, isRTL && { flexDirection: 'row-reverse' }]}>
-                <AnimatedPressable
-                  onPress={() => router.push('/player')}
-                  style={[styles.miniTrackInfo, isRTL && { flexDirection: 'row-reverse' }]}
-                >
-                  <Animated.View
-                    style={{
-                      borderRadius: 14,
-                      padding: 2,
-                      borderWidth: 1.5,
-                      borderColor: palette.primary,
-                      opacity: haloAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [0.85, 1],
-                      }),
-                      transform: [
-                        {
-                          scale: haloAnim.interpolate({
-                            inputRange: [0, 1],
-                            outputRange: [1, 1.05],
-                          }),
-                        },
-                      ],
-                    }}
+                <View style={[styles.miniRow, isRTL && { flexDirection: 'row-reverse' }]}>
+                  <AnimatedPressable
+                    onPress={() => router.push('/player')}
+                    style={[styles.miniTrackInfo, isRTL && { flexDirection: 'row-reverse' }]}
                   >
-                    <TrackCoverArt track={currentTrack} size={42} radius={11} />
-                  </Animated.View>
+                    <Animated.View
+                      style={{
+                        borderRadius: 14,
+                        padding: 2,
+                        borderWidth: 1.5,
+                        borderColor: palette.primary,
+                        opacity: haloAnim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [0.85, 1],
+                        }),
+                        transform: [
+                          {
+                            scale: haloAnim.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: [1, 1.05],
+                            }),
+                          },
+                        ],
+                      }}
+                    >
+                      <TrackCoverArt track={currentTrack} size={42} radius={11} />
+                    </Animated.View>
 
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={[styles.miniTitle, { color: palette.text }]} numberOfLines={1}>
-                      {currentTrack.title}
-                    </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                      <Text style={{ color: palette.textMuted, fontSize: 11.5, flexShrink: 1 }} numberOfLines={1}>
-                        {currentTrack.artistName}
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={[styles.miniTitle, { color: palette.text }]} numberOfLines={1}>
+                        {currentTrack.title}
                       </Text>
-                      <View style={styles.miniEqRow}>
-                        {eqBars.map((val, i) => (
-                          <View
-                            key={i}
-                            style={{
-                              width: 2.5,
-                              height: Math.max(4, Math.round(val * 14)),
-                              borderRadius: 2,
-                              backgroundColor: i % 2 === 0 ? palette.primary : palette.secondary,
-                            }}
-                          />
-                        ))}
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        <Text style={{ color: palette.textMuted, fontSize: 11.5, flexShrink: 1 }} numberOfLines={1}>
+                          {currentTrack.artistName}
+                        </Text>
+                        <View style={styles.miniEqRow}>
+                          {eqBars.map((val, i) => (
+                            <View
+                              key={i}
+                              style={{
+                                width: 2.5,
+                                height: Math.max(4, Math.round(val * 14)),
+                                borderRadius: 2,
+                                backgroundColor: i % 2 === 0 ? palette.primary : palette.secondary,
+                              }}
+                            />
+                          ))}
+                        </View>
                       </View>
                     </View>
-                  </View>
-                </AnimatedPressable>
+                  </AnimatedPressable>
 
-                <View style={styles.miniControls}>
-                  <HeartBeatButton
-                    liked={isLiked}
-                    onPress={() => toggleFavorite(currentTrack.id)}
-                    size={21}
-                  />
-                  <AnimatedPressable
-                    onPress={togglePlayPause}
-                    haptic
-                    stopPropagation
-                    style={[styles.miniPlayBtn, { backgroundColor: palette.primary }]}
-                  >
-                    <PlayPauseIcon playing={isPlaying} size={17} color={palette.textOnPrimary} />
-                  </AnimatedPressable>
-                  <AnimatedPressable onPress={nextTrack} haptic stopPropagation style={{ padding: 6 }}>
-                    <SkipIcon direction="next" size={17} color={palette.text} />
-                  </AnimatedPressable>
+                  <View style={styles.miniControls}>
+                    <HeartBeatButton
+                      liked={isLiked}
+                      onPress={() => toggleFavorite(currentTrack.id)}
+                      size={21}
+                    />
+                    <AnimatedPressable
+                      onPress={togglePlayPause}
+                      haptic
+                      stopPropagation
+                      style={[styles.miniPlayBtn, { backgroundColor: palette.primary }]}
+                    >
+                      <PlayPauseIcon playing={isPlaying} size={17} color={palette.textOnPrimary} />
+                    </AnimatedPressable>
+                    <AnimatedPressable onPress={nextTrack} haptic stopPropagation style={{ padding: 6 }}>
+                      <SkipIcon direction="next" size={17} color={palette.text} />
+                    </AnimatedPressable>
+                  </View>
                 </View>
               </View>
             </View>
-          </View>
+          )}
 
           {!showDesktopSidebar && (
             <View
+              pointerEvents="box-none"
               style={[
                 styles.bottomNavOuter,
                 {
@@ -606,10 +626,12 @@ export function AppShell({ children }: AppShellProps) {
               <View
                 style={[
                   styles.bottomNavBar,
-                  applyWebStyle(navTokens.container, {
-                    ...(navTokens.webExtra || {}),
-                    ...morphTransitionCss,
-                  }),
+                  {
+                    backgroundColor: obsidianSurface,
+                    borderColor: palette.border,
+                    borderWidth: 1,
+                    borderRadius: 22,
+                  },
                   isRTL && { flexDirection: 'row-reverse' },
                 ]}
               >
@@ -626,7 +648,6 @@ export function AppShell({ children }: AppShellProps) {
                           {
                             backgroundColor: palette.primary,
                             borderColor: palette.background,
-                            shadowColor: palette.primary,
                           },
                           Platform.OS === 'web'
                             ? ({
@@ -670,6 +691,8 @@ export function AppShell({ children }: AppShellProps) {
           )}
         </View>
       </View>
+
+      <AddToPlaylistModal />
     </View>
   );
 
@@ -840,7 +863,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   headerTitle: {
-    fontSize: 17,
+    fontSize: 17.5,
     fontWeight: '900',
     letterSpacing: 0.2,
   },
@@ -882,7 +905,7 @@ const styles = StyleSheet.create({
   },
   toastBanner: {
     position: 'absolute',
-    top: 64,
+    top: 68,
     alignSelf: 'center',
     zIndex: 50,
     flexDirection: 'row',
@@ -894,9 +917,9 @@ const styles = StyleSheet.create({
   },
   notifPopover: {
     position: 'absolute',
-    top: 62,
+    top: 66,
     right: 12,
-    width: 292,
+    width: 296,
     zIndex: 60,
     padding: 12,
   },
@@ -912,7 +935,7 @@ const styles = StyleSheet.create({
   },
   floatingLyricsBar: {
     position: 'absolute',
-    top: 64,
+    top: 68,
     left: 14,
     right: 14,
     zIndex: 45,
@@ -1010,9 +1033,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: -22,
     borderWidth: 3,
-    shadowOpacity: 0.65,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 10,
   },
 });

@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   CameraIcon,
   CheckIcon,
@@ -8,6 +8,8 @@ import {
   LinkIcon,
   MicIcon,
   PlatformIcon,
+  PlusCircleIcon,
+  PodcastMicIcon,
   TabSearchNoteIcon,
 } from '../../src/components/icons/MusicalNoteIcons';
 import { SAFE_SCROLL_PADDING_BOTTOM } from '../../src/components/layout/AppShell';
@@ -19,21 +21,27 @@ import {
   SonixPill,
   TrackCoverArt,
 } from '../../src/components/ui/SonixPrimitives';
-import {
-  fetchLiveCastboxRss,
-  resolveUniversalMediaLinkLive,
-} from '../../src/services/platformAdapters';
+import { resolveUniversalMediaLinkLive } from '../../src/services/platformAdapters';
 import { useSonixStore } from '../../src/state/SonixStore';
 import { useSonixTheme } from '../../src/theme/ThemeContext';
-import type { Track } from '../../src/types';
+import type { Artist, PodcastShow, Track } from '../../src/types';
 
-type SearchFilter = 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'podcasts' | 'lyrics' | 'artists' | 'videos' | 'studio';
+type SearchFilter =
+  | 'all'
+  | 'spotify'
+  | 'youtube'
+  | 'soundcloud'
+  | 'podcasts'
+  | 'lyrics'
+  | 'artists'
+  | 'videos'
+  | 'studio';
 
 /**
- * SEARCH SCREEN — REAL LIVE 4-PLATFORM OMNISEARCH:
- * Queries Spotify/iTunes Catalog, YouTube Music (Piped), SoundCloud/Audius full-length streams,
- * and Castbox Podcasts live, plus real oEmbed/RSS Universal Link Importer & 15s preview.
- * ZERO emojis, 100% single-tap reliable.
+ * TAB 3 — LIVE 4-PLATFORM OMNISEARCH:
+ * Queries real Spotify/iTunes, YouTube Music (Piped/Invidious/InnerTube), SoundCloud v2,
+ * and Castbox/Apple Podcasts directories live. Every artist & podcast row has a real SQLite Follow toggle
+ * and every track row has 1-tap Add-to-Playlist (`+`), 15s preview, and Heart.
  */
 export default function SearchScreen() {
   const router = useRouter();
@@ -46,13 +54,20 @@ export default function SearchScreen() {
     toggleFavorite,
     importTrack,
     runLiveSearch,
+    openPlaylistPicker,
+    toggleFollowArtist,
+    isArtistFollowed,
+    toggleSubscribePodcast,
+    isPodcastSubscribed,
   } = useSonixStore();
   const { palette, t, isRTL } = useSonixTheme();
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<SearchFilter>('all');
   const [importUrl, setImportUrl] = useState('');
-  const [liveResults, setLiveResults] = useState<Track[]>([]);
+  const [liveTracks, setLiveTracks] = useState<Track[]>([]);
+  const [liveArtists, setLiveArtists] = useState<Artist[]>([]);
+  const [livePodcasts, setLivePodcasts] = useState<PodcastShow[]>([]);
   const [searching, setSearching] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [scanningMode, setScanningMode] = useState<'idle' | 'hum' | 'cover'>('idle');
@@ -62,7 +77,7 @@ export default function SearchScreen() {
     const activeFilter = overrideFilter ?? filter;
     if (!q) return;
     setSearching(true);
-    setStatusMessage(`Searching Spotify, YouTube Music, SoundCloud & Castbox for "${q}"...`);
+    setStatusMessage(`Searching Spotify, YouTube Music, SoundCloud & Podcasts for "${q}"...`);
     const plat: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' =
       activeFilter === 'spotify'
         ? 'spotify'
@@ -75,12 +90,15 @@ export default function SearchScreen() {
               : 'all';
 
     try {
-      const results = await runLiveSearch(q, plat);
-      setLiveResults(results);
+      const res = await runLiveSearch(q, plat);
+      setLiveTracks(res.tracks);
+      setLiveArtists(res.artists);
+      setLivePodcasts(res.podcasts);
+      const total = res.tracks.length + res.artists.length + res.podcasts.length;
       setStatusMessage(
-        results.length > 0
-          ? `Found ${results.length} live tracks & episodes across platforms for "${q}"`
-          : `No online matches for "${q}" — showing local matches below`
+        total > 0
+          ? `Live results: ${res.tracks.length} tracks • ${res.artists.length} artists • ${res.podcasts.length} podcasts`
+          : `No online matches for "${q}" — showing cached matches below`
       );
     } finally {
       setSearching(false);
@@ -89,7 +107,7 @@ export default function SearchScreen() {
 
   const displayedTracks = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const pool = liveResults.length > 0 && q ? liveResults : tracks;
+    const pool = liveTracks.length > 0 && q ? liveTracks : tracks;
 
     return pool.filter((tr) => {
       if (tr.deletedAt || tr.inPrivateVault) return false;
@@ -99,7 +117,7 @@ export default function SearchScreen() {
       if (filter === 'videos' && !tr.hasVideo) return false;
       if (filter === 'podcasts' && !tr.isPodcast) return false;
       if (filter === 'studio' && !tr.isStudioOnly) return false;
-      if (!q || liveResults.length > 0) return true;
+      if (!q || liveTracks.length > 0) return true;
       if (filter === 'lyrics') {
         return tr.lyrics.some(
           (l) =>
@@ -113,68 +131,24 @@ export default function SearchScreen() {
       return (
         tr.title.toLowerCase().includes(q) ||
         tr.artistName.toLowerCase().includes(q) ||
-        tr.genre.toLowerCase().includes(q) ||
-        tr.lyrics.some((l) => l.original.toLowerCase().includes(q))
+        tr.genre.toLowerCase().includes(q)
       );
     });
-  }, [tracks, liveResults, query, filter]);
+  }, [tracks, liveTracks, query, filter]);
 
-  const filteredArtists = useMemo(() => {
+  const displayedArtists = useMemo(() => {
     const q = query.trim().toLowerCase();
+    if (liveArtists.length > 0 && q) return liveArtists;
     if (!q && filter !== 'artists') return [];
     return artists.filter(
       (a) => !q || a.name.toLowerCase().includes(q) || a.bio.toLowerCase().includes(q)
     );
-  }, [artists, query, filter]);
+  }, [artists, liveArtists, query, filter]);
 
   const handleImportLink = async () => {
     const raw = importUrl.trim();
     if (!raw) return;
-    setStatusMessage('Resolving live metadata via oEmbed / RSS...');
-
-    if (/\.xml|rss|feed/i.test(raw)) {
-      const rss = await fetchLiveCastboxRss(raw);
-      const ep = rss.episodes[0];
-      if (ep) {
-        const imported: Track = {
-          id: ep.id,
-          title: ep.title,
-          artistId: 'pod-rss-import',
-          artistName: ep.channelTitle,
-          album: 'Castbox Live RSS',
-          durationSec: ep.durationSec,
-          bpm: 100,
-          genre: 'Podcast',
-          platform: 'castbox',
-          coverColors: ['#0F766E', '#14B8A6', '#38BDF8'],
-          coverImage: ep.artwork,
-          audioUrl: ep.audioUrl || undefined,
-          feedUrl: raw,
-          offlineDownloaded: false,
-          keepForever: false,
-          inPrivateVault: false,
-          playCount: 1,
-          hasVideo: false,
-          isPodcast: true,
-          releaseDate: ep.pubDate,
-          lyrics: [
-            {
-              timeSec: 0,
-              original: `${ep.channelTitle} — ${ep.title}`,
-              en: `${ep.channelTitle} — ${ep.title}`,
-              fa: `${ep.channelTitle} — ${ep.title}`,
-              ar: `${ep.channelTitle} — ${ep.title}`,
-              zh: `${ep.channelTitle} — ${ep.title}`,
-            },
-          ],
-        };
-        importTrack(imported);
-        setStatusMessage(`Loaded live RSS episode: "${ep.title}"`);
-        setImportUrl('');
-        return;
-      }
-    }
-
+    setStatusMessage('Resolving live metadata & playable stream via oEmbed / RSS...');
     const resolved = await resolveUniversalMediaLinkLive(raw);
     if (resolved) {
       importTrack(resolved);
@@ -183,6 +157,8 @@ export default function SearchScreen() {
       if (resolved.embedUrl && !resolved.audioUrl) {
         router.push('/player');
       }
+    } else {
+      setStatusMessage('Could not resolve that media URL. Paste a valid YouTube, Spotify, SoundCloud, RSS, or MP3 link.');
     }
   };
 
@@ -211,7 +187,7 @@ export default function SearchScreen() {
     { key: 'spotify', label: 'Spotify' },
     { key: 'youtube', label: 'YouTube Music' },
     { key: 'soundcloud', label: 'SoundCloud' },
-    { key: 'podcasts', label: 'Castbox' },
+    { key: 'podcasts', label: 'Podcasts' },
     { key: 'lyrics', label: t.search.byLyrics },
     { key: 'artists', label: t.search.artists },
     { key: 'videos', label: t.search.videos },
@@ -221,7 +197,7 @@ export default function SearchScreen() {
   return (
     <ScrollView
       style={{ flex: 1 }}
-      keyboardShouldPersistTaps="handled"
+      keyboardShouldPersistTaps="always"
       contentContainerStyle={[
         styles.container,
         { paddingBottom: SAFE_SCROLL_PADDING_BOTTOM },
@@ -236,7 +212,11 @@ export default function SearchScreen() {
             value={query}
             onChangeText={(txt) => {
               setQuery(txt);
-              if (!txt.trim()) setLiveResults([]);
+              if (!txt.trim()) {
+                setLiveTracks([]);
+                setLiveArtists([]);
+                setLivePodcasts([]);
+              }
             }}
             onSubmitEditing={() => void triggerLiveQuery()}
             returnKeyType="search"
@@ -256,7 +236,9 @@ export default function SearchScreen() {
               icon={<CloseIcon size={14} color={palette.text} />}
               onPress={() => {
                 setQuery('');
-                setLiveResults([]);
+                setLiveTracks([]);
+                setLiveArtists([]);
+                setLivePodcasts([]);
               }}
             />
           )}
@@ -288,8 +270,13 @@ export default function SearchScreen() {
         </View>
       </SonixCard>
 
-      {/* Platform & Content Filter Chips */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
+      {/* Platform & Content Filter Chips (paddingHorizontal: 16 prevents Podcasts clipping) */}
+      <ScrollView
+        horizontal
+        keyboardShouldPersistTaps="always"
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chipsRow}
+      >
         {chips.map((c) => (
           <SonixPill
             key={c.key}
@@ -312,7 +299,7 @@ export default function SearchScreen() {
         ))}
       </ScrollView>
 
-      {/* Universal Link / Reels / RSS Importer */}
+      {/* Universal Link / RSS / Spotify oEmbed Importer */}
       <SonixCard>
         <View style={[styles.titleRow, isRTL && { flexDirection: 'row-reverse' }]}>
           <LinkIcon size={15} color={palette.primary} />
@@ -351,27 +338,91 @@ export default function SearchScreen() {
         </SonixCard>
       )}
 
-      {filteredArtists.length > 0 && (
+      {/* Live Artist Search Results with Real SQLite Follow Toggle */}
+      {displayedArtists.length > 0 && (
         <View style={{ gap: 8 }}>
           <Text style={[styles.secTitle, { color: palette.text }]}>{t.search.artists}</Text>
-          {filteredArtists.map((ar) => (
-            <SonixCard key={ar.id} onPress={() => router.push(`/artist/${ar.id}`)}>
-              <View style={[styles.resultRow, isRTL && { flexDirection: 'row-reverse' }]}>
-                <View style={[styles.miniCircle, { backgroundColor: ar.avatarColors[0] }]}>
-                  <Text style={{ color: '#FFF', fontWeight: '900' }}>{ar.initials}</Text>
+          {displayedArtists.slice(0, 8).map((ar) => {
+            const followed = isArtistFollowed(ar.id);
+            return (
+              <SonixCard key={ar.id}>
+                <View style={[styles.resultRow, isRTL && { flexDirection: 'row-reverse' }]}>
+                  <AnimatedPressable
+                    onPress={() => router.push(`/artist/${ar.id}`)}
+                    style={[styles.resultMainTap, isRTL && { flexDirection: 'row-reverse' }]}
+                  >
+                    {ar.avatarImage ? (
+                      <Image source={{ uri: ar.avatarImage }} style={styles.miniCircle} />
+                    ) : (
+                      <View style={[styles.miniCircle, { backgroundColor: ar.avatarColors[0] }]}>
+                        <Text style={{ color: '#FFF', fontWeight: '900' }}>{ar.initials}</Text>
+                      </View>
+                    )}
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ color: palette.text, fontWeight: '800', fontSize: 14 }} numberOfLines={1}>
+                        {ar.name}
+                      </Text>
+                      <Text style={{ color: palette.textMuted, fontSize: 11.5 }} numberOfLines={1}>
+                        {ar.platformPrimary.toUpperCase()} • {ar.monthlyListeners}
+                      </Text>
+                    </View>
+                  </AnimatedPressable>
+                  <SonixButton
+                    label={followed ? t.artists.following : t.artists.follow}
+                    active={followed}
+                    compact
+                    onPress={() => void toggleFollowArtist(ar)}
+                  />
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: palette.text, fontWeight: '800', fontSize: 14 }}>{ar.name}</Text>
-                  <Text style={{ color: palette.textMuted, fontSize: 11.5 }}>
-                    {ar.region} • {ar.monthlyListeners}
-                  </Text>
-                </View>
-              </View>
-            </SonixCard>
-          ))}
+              </SonixCard>
+            );
+          })}
         </View>
       )}
 
+      {/* Live Podcast Search Results with Real SQLite Follow Toggle */}
+      {livePodcasts.length > 0 && (filter === 'all' || filter === 'podcasts') && (
+        <View style={{ gap: 8 }}>
+          <Text style={[styles.secTitle, { color: palette.text }]}>{t.search.podcasts}</Text>
+          {livePodcasts.slice(0, 6).map((pod) => {
+            const subbed = isPodcastSubscribed(pod.id);
+            return (
+              <SonixCard key={pod.id}>
+                <View style={[styles.resultRow, isRTL && { flexDirection: 'row-reverse' }]}>
+                  <AnimatedPressable
+                    onPress={() => router.replace('/podcasts')}
+                    style={[styles.resultMainTap, isRTL && { flexDirection: 'row-reverse' }]}
+                  >
+                    {pod.artworkUrl ? (
+                      <Image source={{ uri: pod.artworkUrl }} style={styles.miniSquare} />
+                    ) : (
+                      <View style={[styles.miniSquare, { backgroundColor: pod.coverColors[0] }]}>
+                        <PodcastMicIcon size={18} color="#FFFFFF" />
+                      </View>
+                    )}
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ color: palette.text, fontWeight: '800', fontSize: 13.5 }} numberOfLines={1}>
+                        {pod.title}
+                      </Text>
+                      <Text style={{ color: palette.textMuted, fontSize: 11.5 }} numberOfLines={1}>
+                        {pod.author} • {pod.genre}
+                      </Text>
+                    </View>
+                  </AnimatedPressable>
+                  <SonixButton
+                    label={subbed ? 'Following' : 'Follow'}
+                    active={subbed}
+                    compact
+                    onPress={() => void toggleSubscribePodcast(pod)}
+                  />
+                </View>
+              </SonixCard>
+            );
+          })}
+        </View>
+      )}
+
+      {/* Live Track Results with 1-Tap Add-to-Playlist (+), 15s preview & Heart */}
       {filter !== 'artists' && (
         <View style={{ gap: 10 }}>
           <View style={[styles.rowBetween, isRTL && { flexDirection: 'row-reverse' }]}>
@@ -408,6 +459,14 @@ export default function SearchScreen() {
                   </View>
                 </AnimatedPressable>
 
+                <AnimatedPressable
+                  onPress={() => openPlaylistPicker(tr)}
+                  stopPropagation
+                  style={{ padding: 5 }}
+                  accessibilityLabel="Add to Playlist"
+                >
+                  <PlusCircleIcon size={19} color={palette.primary} />
+                </AnimatedPressable>
                 <SonixButton
                   label="15s"
                   compact
@@ -453,6 +512,7 @@ const styles = StyleSheet.create({
   },
   chipsRow: {
     gap: 8,
+    paddingHorizontal: 16,
     paddingVertical: 2,
   },
   titleRow: {
@@ -486,7 +546,7 @@ const styles = StyleSheet.create({
   resultRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   resultMainTap: {
     flex: 1,
@@ -498,6 +558,13 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniSquare: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },

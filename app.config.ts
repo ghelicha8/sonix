@@ -5,7 +5,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Sonix',
   slug: 'sonix',
   scheme: 'sonix',
-  version: '2.0.0',
+  version: '2.1.0',
   orientation: 'default',
   userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
@@ -15,6 +15,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: 'com.sonix.godmode',
+    versionCode: 2,
     predictiveBackGestureEnabled: true,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
@@ -28,6 +29,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'CHANGE_WIFI_MULTICAST_STATE',
       'FOREGROUND_SERVICE',
       'FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+      'READ_MEDIA_AUDIO',
+      'READ_EXTERNAL_STORAGE',
+      'WRITE_EXTERNAL_STORAGE',
       'WAKE_LOCK',
       'MODIFY_AUDIO_SETTINGS',
       'RECORD_AUDIO',
@@ -42,6 +46,17 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     ['expo-router', { asyncRoutes: false }],
     'expo-audio',
+    'expo-sqlite',
+    'expo-sharing',
+    'expo-web-browser',
+    [
+      'expo-media-library',
+      {
+        photosPermission: 'Allow Sonix to pick cover artwork for playlists and stories.',
+        savePhotosPermission: 'Allow Sonix to save generated Story & Sticker PNGs.',
+        isAccessMediaLocationEnabled: true,
+      },
+    ],
     './modules/note-shield/app.plugin.js',
     './modules/audio-dsp/app.plugin.js',
     './modules/dj-engine/app.plugin.js',
@@ -53,8 +68,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     typedRoutes: true,
   },
   extra: {
-    edition: 'Sonix • God-Mode',
-    androidMinSdk: 26,
+    edition: 'Sonix • Real v2.1.0',
+    androidMinSdk: 24,
     androidTargetSdk: 36,
   },
 });

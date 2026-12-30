@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isRTLLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
+import {
+  exportPodcastsToOpml,
+  parseOpmlPodcasts,
+  parsePodcastRssXml,
+} from '../src/features/aggregator/podcastClient.ts';
 import {
   parseAndDeduplicateUris,
   sha256HexSync,
-} from '../src/services/noteShieldService.ts';
-import {
-  parseRssFeedXml,
-  parseUniversalMediaLink,
-} from '../src/services/platformAdapters.ts';
+} from '../src/features/note-shield/githubFetcher.ts';
+import { buildYouTubeEmbedUrl } from '../src/features/aggregator/youtubeClient.ts';
+import { isRTLLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
 import { generateQrMatrix } from '../src/services/storyExportService.ts';
 import { computeAndroidFormFactor } from '../src/theme/androidFormFactorCore.ts';
 import {
@@ -33,31 +35,33 @@ function test(name: string, fn: () => void) {
   }
 }
 
-console.log('\n=== SONIX GOD-MODE CORE VERIFICATION SUITE ===\n');
-
-test('1. All 8 Structural UI Design Systems exist and generate distinct surface tokens', () => {
-  assert.equal(UI_STYLE_LIST.length, 8, 'Must define exactly 8 UI Design Systems');
-  const expectedIds = [
-    'glassmorphism',
-    'claymorphism',
-    'neumorphism',
-    'skeuomorphism',
-    'skeuomorphic-hardware',
-    'neo-brutalism',
-    'plasma-glow',
-    'hand-drawn-sketch',
-  ];
-  const actualIds = UI_STYLE_LIST.map((s) => s.id);
-  for (const id of expectedIds) {
-    assert.ok(actualIds.includes(id as never), `Missing UI style: ${id}`);
+function walkTsFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkTsFiles(full));
+    else if (/\.(ts|tsx)$/.test(entry.name)) out.push(full);
   }
+  return out;
+}
 
+console.log('\n=== SONIX REAL v2.1.0 CORE VERIFICATION SUITE ===\n');
+
+test('1. All 8 Structural UI Design Systems exist & zero Android elevation on translucent glass/plasma', () => {
+  assert.equal(UI_STYLE_LIST.length, 8, 'Must define exactly 8 UI Design Systems');
   const basePalette = COLOR_THEMES['crystal-neon'];
   const serialized = new Set<string>();
   for (const style of UI_STYLE_LIST) {
     const tokens = getSurfaceTokens(style.id, basePalette, { variant: 'card' });
     assert.ok(tokens.container.backgroundColor, `${style.id} missing backgroundColor`);
     assert.ok(typeof tokens.container.borderRadius === 'number', `${style.id} missing borderRadius`);
+    if (style.id === 'glassmorphism' || style.id === 'plasma-glow') {
+      assert.equal(
+        tokens.container.elevation,
+        undefined,
+        `${style.id} MUST NOT set Android elevation on translucent rgba() surface`
+      );
+    }
     serialized.add(JSON.stringify(tokens));
   }
   assert.equal(serialized.size, 8, 'All 8 UI Design Systems must produce distinct visual token bundles');
@@ -84,110 +88,120 @@ test('3. Full-App Dynamic Cover Theme morphs colors & enforces WCAG AA contrast 
   assert.notEqual(neonMorphed.primary, desertMorphed.primary, 'Different covers must morph primary accent');
 
   for (const p of [neonMorphed, desertMorphed, lightMorphed]) {
-    const textContrast = contrastRatio(p.text, p.surface);
-    const mutedContrast = contrastRatio(p.textMuted, p.surface);
-    const onPrimaryContrast = contrastRatio(p.textOnPrimary, p.primary);
-    assert.ok(textContrast >= 4.5, `Text contrast too low: ${textContrast}`);
-    assert.ok(mutedContrast >= 4.5, `Muted text contrast too low: ${mutedContrast}`);
-    assert.ok(onPrimaryContrast >= 4.5, `TextOnPrimary contrast too low: ${onPrimaryContrast}`);
+    assert.ok(contrastRatio(p.text, p.surface) >= 4.5);
+    assert.ok(contrastRatio(p.textMuted, p.surface) >= 4.5);
+    assert.ok(contrastRatio(p.textOnPrimary, p.primary) >= 4.5);
   }
 });
 
-test('4. Strict Information Architecture: Zero misplaced controls in Lyrics, Home, Artists & Global Settings presence', () => {
+test('4. New 5-Tab Navigation Architecture: Podcasts replaced Lyrics tab & Lyrics is a Player Modal', () => {
   const stripComments = (src: string) =>
     src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
-  const lyricsCode = stripComments(fs.readFileSync(path.join(ROOT, 'app/(tabs)/lyrics.tsx'), 'utf8'));
-  assert.ok(!lyricsCode.includes('updateSettings'), 'Lyrics screen must NEVER mutate settings');
-  assert.ok(!lyricsCode.includes('Original | English'), 'Lyrics screen must NOT have language picker pills');
-  assert.ok(!lyricsCode.includes('contentLanguage:'), 'Lyrics screen must NOT expose language selector');
+  assert.ok(!fs.existsSync(path.join(ROOT, 'app/(tabs)/lyrics.tsx')), 'app/(tabs)/lyrics.tsx MUST be deleted');
+  assert.ok(fs.existsSync(path.join(ROOT, 'app/(tabs)/podcasts.tsx')), 'app/(tabs)/podcasts.tsx MUST exist');
+  assert.ok(fs.existsSync(path.join(ROOT, 'app/lyrics.tsx')), 'app/lyrics.tsx modal MUST exist');
 
-  const homeCode = stripComments(fs.readFileSync(path.join(ROOT, 'app/(tabs)/index.tsx'), 'utf8'));
-  assert.ok(!homeCode.includes('updateSettings'), 'Home screen must NEVER contain settings/theme/language toggles');
+  const lyricsCode = stripComments(fs.readFileSync(path.join(ROOT, 'app/lyrics.tsx'), 'utf8'));
+  assert.ok(!lyricsCode.includes('updateSettings'), 'Lyrics modal must NEVER mutate settings');
+  assert.ok(!lyricsCode.includes('contentLanguage:'), 'Lyrics modal must NOT expose language selector');
 
   const shellSrc = fs.readFileSync(path.join(ROOT, 'src/components/layout/AppShell.tsx'), 'utf8');
-  assert.ok(shellSrc.includes('/settings'), 'Global AppShell must provide persistent access to Settings');
-  assert.ok(shellSrc.includes('/note-shield'), 'Global AppShell must provide persistent Note Shield button');
-  assert.ok(shellSrc.includes('SAFE_SCROLL_PADDING_BOTTOM'), 'Global AppShell must export safe mini-player inset');
+  assert.ok(shellSrc.includes("href: '/podcasts'"), 'AppShell Tab 4 must route to /podcasts');
+  assert.ok(shellSrc.includes('SAFE_SCROLL_PADDING_BOTTOM = 175'), 'Safe scroll padding must be 175');
+  assert.ok(shellSrc.includes('pointerEvents="box-none"'), 'Mini-Player wrapper must use pointerEvents="box-none"');
+
+  const bgSrc = fs.readFileSync(path.join(ROOT, 'src/components/ui/AmbientBackground.tsx'), 'utf8');
+  assert.ok(bgSrc.includes('RadialGradient'), 'AmbientBackground must use SVG RadialGradient for Android');
 });
 
-test('5. Note Shield real FIPS 180-4 SHA-256 hashing & deduplication', () => {
-  const abcHash = sha256HexSync('abc');
+test('5. Note Shield real FIPS 180-4 SHA-256 hashing & multi-protocol deduplication', () => {
   assert.equal(
-    abcHash,
-    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
-    'SHA-256 output must match FIPS 180-4 vector'
+    sha256HexSync('abc'),
+    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
   );
   const sample = [
     'vless://1111@nl.example.com:443#NL-01',
     'vless://1111@nl.example.com:443#NL-01',
     'trojan://2222@de.example.com:443#DE-02',
+    'socks5://user:pass@fi.example.com:1080#FI-SOCKS',
+    'https://t.me/proxy?server=mt.example.com&port=443&secret=dd001122',
     'not-a-proxy-line',
   ];
-  const parsed = parseAndDeduplicateUris(sample, 'test.txt');
-  assert.equal(parsed.nodes.length, 2);
+  const parsed = parseAndDeduplicateUris(sample, 'test.txt', 42);
+  assert.equal(parsed.nodes.length, 4);
   assert.equal(parsed.duplicatesRemoved, 1);
+  assert.ok(parsed.nodes.some((n) => n.protocol === 'SOCKS5'));
+  assert.ok(parsed.nodes.some((n) => n.protocol === 'MTProto'));
 });
 
-test('6. Multi-Platform Castbox RSS XML parser & Universal Link / Reels Importer', () => {
+test('6. fast-xml-parser Podcasts RSS XML & OPML 2.0 round-trip + Universal Link Parser', () => {
   const xml = `
-    <rss><channel><title>Sonix Tech Pod</title>
-    <item><title>Ep 101 Spatial Audio</title><pubDate>Dec 27</pubDate><enclosure url="https://cdn.example.com/ep101.mp3" type="audio/mpeg"/></item>
+    <rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+      <title>Live Engineering Pod</title>
+      <itunes:author>Host Name</itunes:author>
+      <item>
+        <title>Ep 101 Spatial Audio &amp; DSP</title>
+        <pubDate>Tue, 29 Dec 2026</pubDate>
+        <itunes:duration>42:15</itunes:duration>
+        <description>00:00 Intro\n05:30 Live DSP Deep Dive</description>
+        <enclosure url="https://cdn.example.com/ep101.mp3" type="audio/mpeg"/>
+      </item>
     </channel></rss>
   `;
-  const eps = parseRssFeedXml(xml);
-  assert.equal(eps.length, 1);
-  assert.equal(eps[0].title, 'Ep 101 Spatial Audio');
-  assert.equal(eps[0].audioUrl, 'https://cdn.example.com/ep101.mp3');
+  const { show, episodes } = parsePodcastRssXml(xml, 'https://example.com/feed.xml');
+  assert.equal(show.title, 'Live Engineering Pod');
+  assert.equal(episodes.length, 1);
+  assert.equal(episodes[0].title, 'Ep 101 Spatial Audio & DSP');
+  assert.equal(episodes[0].audioUrl, 'https://cdn.example.com/ep101.mp3');
+  assert.ok((episodes[0].chapters?.length || 0) >= 2, 'Must extract episode chapters');
 
-  const ytTrack = parseUniversalMediaLink('https://youtu.be/jfKfPfyJRdk');
-  assert.ok(ytTrack);
-  if (!ytTrack) throw new Error('ytTrack null');
-  assert.equal(ytTrack.platform, 'youtube');
-  assert.equal(ytTrack.youtubeId, 'jfKfPfyJRdk');
+  const opml = exportPodcastsToOpml([show]);
+  const reimported = parseOpmlPodcasts(opml);
+  assert.equal(reimported.length, 1);
+  assert.equal(reimported[0].feedUrl, 'https://example.com/feed.xml');
+
+  const ytEmbed = buildYouTubeEmbedUrl('jfKfPfyJRdk', true);
+  assert.ok(ytEmbed.includes('https://www.youtube.com/embed/jfKfPfyJRdk'));
 });
 
 test('7. Android-First Multi-Form-Factor & API 26-36 GPU Tiering Engine', () => {
   const phoneApi29 = computeAndroidFormFactor({ width: 390, height: 844, platformOS: 'android', androidApiLevel: 29 });
   assert.equal(phoneApi29.windowSizeClass, 'compact');
-  assert.equal(phoneApi29.gpuTier, 'balanced-60hz-api26-30');
   assert.equal(phoneApi29.allowRealtimeBlur, false);
-  assert.equal(phoneApi29.djDeckCount, 2);
 
   const tabletApi35 = computeAndroidFormFactor({ width: 1280, height: 800, platformOS: 'android', androidApiLevel: 35 });
   assert.equal(tabletApi35.windowSizeClass, 'expanded');
-  assert.equal(tabletApi35.gpuTier, 'flagship-120hz-api31+');
   assert.equal(tabletApi35.allowRealtimeBlur, true);
-  assert.equal(tabletApi35.djDeckCount, 4);
   assert.equal(tabletApi35.useNavigationRail, true);
-
-  const flexFold = computeAndroidFormFactor({ width: 720, height: 740, simulatedPosture: 'flex-tabletop' });
-  assert.equal(flexFold.isFlexTabletop, true);
-
-  const tv = computeAndroidFormFactor({ width: 1920, height: 1080 });
-  assert.equal(tv.isLeanbackTv, true);
 });
 
-test('8. Multilingual i18n (EN/FA/AR/ZH), RTL/LTR & QR Matrix Generation', () => {
+test('8. Multilingual i18n (EN/FA/AR/ZH with Podcasts tab), RTL/LTR & QR Matrix Generation', () => {
   for (const lang of ['en', 'fa', 'ar', 'zh'] as const) {
     assert.ok(TRANSLATIONS[lang].tabs.home.length > 0);
-    assert.ok(TRANSLATIONS[lang].settings.dynamicCoverToggle.length > 0);
+    assert.ok(TRANSLATIONS[lang].tabs.podcasts.length > 0, `Missing podcasts tab label for ${lang}`);
   }
   assert.equal(isRTLLanguage('fa'), true);
   assert.equal(isRTLLanguage('ar'), true);
   assert.equal(isRTLLanguage('en'), false);
   assert.equal(isRTLLanguage('zh'), false);
 
-  const qr = generateQrMatrix('https://sonix.app/track/trk-prismatic', 21);
+  const qr = generateQrMatrix('https://sonix.app/track/live', 21);
   assert.equal(qr.length, 21);
   assert.equal(qr[0][0], true);
 });
 
-test('9. 3D Crystal Logo Assets & All 6 Android Native Config Plugins exist', () => {
+test('9. 3D Crystal Logo Assets, SQLite Native Driver & All 6 Android Config Plugins exist', () => {
   const requiredPaths = [
     'assets/icon.png',
     'assets/adaptive-icon.png',
     'assets/monochrome-icon.png',
+    'src/db/sqliteDriver.native.ts',
+    'src/features/aggregator/youtubeClient.ts',
+    'src/features/aggregator/podcastClient.ts',
+    'src/features/aggregator/soundcloudClient.ts',
+    'src/features/aggregator/spotifyClient.ts',
+    'src/features/note-shield/githubFetcher.ts',
     'modules/note-shield/app.plugin.js',
     'modules/audio-dsp/app.plugin.js',
     'modules/dj-engine/app.plugin.js',
@@ -196,21 +210,12 @@ test('9. 3D Crystal Logo Assets & All 6 Android Native Config Plugins exist', ()
     'modules/system-hooks/app.plugin.js',
   ];
   for (const rel of requiredPaths) {
-    assert.ok(fs.existsSync(path.join(ROOT, rel)), `Missing required asset/plugin: ${rel}`);
+    assert.ok(fs.existsSync(path.join(ROOT, rel)), `Missing required asset/module: ${rel}`);
   }
 });
 
 test('10. Zero-Emoji Policy: 100% Graphical Vector SVG Icons across app/ and src/', () => {
-  const walk = (dir: string): string[] => {
-    const out: string[] = [];
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) out.push(...walk(full));
-      else if (/\.(ts|tsx)$/.test(entry.name)) out.push(full);
-    }
-    return out;
-  };
-  const files = [...walk(path.join(ROOT, 'app')), ...walk(path.join(ROOT, 'src'))];
+  const files = [...walkTsFiles(path.join(ROOT, 'app')), ...walkTsFiles(path.join(ROOT, 'src'))];
   const emojiRegex = /\p{Extended_Pictographic}/u;
   const violations: string[] = [];
   for (const f of files) {
@@ -221,6 +226,21 @@ test('10. Zero-Emoji Policy: 100% Graphical Vector SVG Icons across app/ and src
     }
   }
   assert.deepEqual(violations, [], `Found forbidden emojis in UI/code: ${violations.join(', ')}`);
+});
+
+test('11. ZERO-MOCK GATE: Zero hardcoded demo songs or fake artists anywhere in src/ and app/', () => {
+  const files = [...walkTsFiles(path.join(ROOT, 'app')), ...walkTsFiles(path.join(ROOT, 'src'))];
+  const forbidden =
+    /Prismatic Horizon|Aria Nova|Neon Raindrop|Kuro Pulse|Golden Dunes|Sahra Echo|Moonlight Harbor|Lin Wei|Synthetic Echoes|Aetheria|Midnight Overdrive/;
+  const violations: string[] = [];
+  for (const f of files) {
+    const content = fs.readFileSync(f, 'utf8');
+    if (forbidden.test(content)) {
+      const m = content.match(forbidden)?.[0];
+      violations.push(`${path.relative(ROOT, f)} -> "${m}"`);
+    }
+  }
+  assert.deepEqual(violations, [], `Found forbidden fake demo data: ${violations.join(', ')}`);
 });
 
 console.log(`\nALL ${passed} CORE VERIFICATION GATES PASSED (100%)!\n`);

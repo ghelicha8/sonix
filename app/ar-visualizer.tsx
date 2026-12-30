@@ -130,7 +130,7 @@ export default function ArVisualizerScreen() {
       subtitle={`Live 3D Vector Musical Notes • ${formFactor.targetFps}fps FFT Audio-Reactive`}
     >
       <ScrollView
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
@@ -192,7 +192,7 @@ export default function ArVisualizerScreen() {
 
         <SonixCard>
           <Text style={{ color: palette.text, fontWeight: '800', fontSize: 13 }}>
-            Active Audio Source: {currentTrack.title}
+            Active Audio Source: {currentTrack?.title || 'Ready for live stream'}
           </Text>
           <Text style={{ color: palette.textMuted, fontSize: 12, marginTop: 4 }}>
             Reacting in real time to live audio FFT spectrum & active Cover Theme palette.

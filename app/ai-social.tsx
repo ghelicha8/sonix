@@ -35,10 +35,14 @@ export default function AiSocialScreen() {
 
   const generateAiMix = async () => {
     setAiStatus(`Searching live streams matching "${prompt}"...`);
-    const found = await runLiveSearch(prompt, 'all');
+    const { tracks: found } = await runLiveSearch(prompt, 'all');
     const match = found.find((t) => Boolean(t.audioUrl)) ?? found[0] ?? tracks[0];
-    playTrack(match);
-    setAiStatus(`AI Mix live match -> Playing "${match.title}" by ${match.artistName}`);
+    if (match) {
+      playTrack(match);
+      setAiStatus(`AI Mix live match -> Playing "${match.title}" by ${match.artistName}`);
+    } else {
+      setAiStatus('No live tracks matched yet. Try another mood prompt.');
+    }
   };
 
   return (
@@ -47,7 +51,7 @@ export default function AiSocialScreen() {
       subtitle="Zero-Server Android Handoff • Live AI DJ • Listening Party"
     >
       <ScrollView
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >

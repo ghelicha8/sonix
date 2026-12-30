@@ -176,7 +176,7 @@ export function AnimatedPressable({
 
   return (
     <Pressable
-      hitSlop={4}
+      hitSlop={10}
       onPressIn={(e) => {
         if (stopPropagation && typeof e.stopPropagation === 'function') {
           e.stopPropagation();

@@ -24,11 +24,12 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 export function SonixThemeProvider({ children }: { children: React.ReactNode }) {
   const { settings, currentTrack, simulatedPosture } = useSonixStore();
   const [coverColors, setCoverColors] = useState<[string, string, string]>(
-    currentTrack.coverColors
+    currentTrack?.coverColors ?? ['#0284C7', '#38BDF8', '#A855F7']
   );
 
   // Extract live dominant/vibrant/accent colors whenever track changes
   useEffect(() => {
+    if (!currentTrack) return;
     let active = true;
     extractCoverColorsFromTrack(currentTrack).then((cols) => {
       if (active) setCoverColors(cols);

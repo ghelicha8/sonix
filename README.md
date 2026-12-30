@@ -1,20 +1,22 @@
-# Sonix — God-Mode (v2.1.0 Production Release)
+# Sonix — God-Mode (Real v2.1.0 Production Release)
 
-> **Download Final Android APK (v2.1.0):** [Sonix-v2.1.0-final.apk](https://github.com/ghelicha8/sonix/raw/main/releases/Sonix-v2.1.0-final.apk) (`48.6 MB` • `com.sonix.godmode` • `arm64-v8a` + `armeabi-v7a` • Android 7.0–16 / API 24–36 • Native `expo-audio` + `react-native-webview`)
+> **Download Final Android APK (Real v2.1.0):** [Sonix-v2.1.0-real.apk](https://github.com/ghelicha8/sonix/raw/main/releases/Sonix-v2.1.0-real.apk) (`52.0 MB` • `com.sonix.godmode` • `versionCode 2` • `arm64-v8a` + `armeabi-v7a` • Android 7.0–16 / API 24–36 • Native `expo-sqlite`, `expo-audio`, `expo-media-library`, `expo-file-system`, `expo-clipboard`, `expo-sharing`, `expo-auth-session`, `react-native-view-shot`, `react-native-webview`)
 >
-> **SHA-256:** `64a263681b3ced9260b8be7d98fe57fcf109c9de1a529b4eb4d23a36478c0559`
+> **SHA-256:** `4aa9983a1827c9e8ae7598f28e452d5fa919274fd6d10404074705e7652dc748`
 
-Cross-platform Expo (React Native + Web + Android) production music, podcast, synced lyrics, DJ, proxy, and visual studio featuring:
+Cross-platform Expo (React Native + Web + Android) zero-mock music, podcast, synced lyrics, DJ, proxy, and visual studio featuring:
 
-- **Live 4-Platform Integration (`src/services/platformAdapters.ts`):** Real-time search, metadata, album art, and playback across **YouTube Music** (Piped API + oEmbed + interactive embed), **Spotify** (real Web API Bearer search + open catalog previews + Spotify embed), **SoundCloud** (oEmbed Widget + full-length Audius MP3 audio streams), and **Castbox** (live podcast search + real RSS XML episode streaming), plus real synced `.lrc` lyrics via **LRCLIB** and live multi-language translation.
-- **Native Dual-Platform Audio & Embed Engine (`src/services/audioEngine.ts`, `src/components/player/EmbeddedPlatformPlayer.tsx`):** Native `expo-audio` playback + `react-native-webview` platform embeds on Android/iOS, and HTML5 Audio + Web Audio API 10-band `BiquadFilterNode` DSP EQ + real-time FFT analyzer on Web.
-- **Live Note Shield Proxies (`src/services/noteShieldService.ts`):** Fetches live VLESS / VMess / Trojan / Shadowsocks / Hysteria2 relays from verified GitHub feeds + supports importing custom subscription URLs or raw URIs, FIPS 180-4 SHA-256 deduplication, real TCP/HTTP latency probing, instant single-tap drawer open, long-press emergency relay switching, and 1-tap export to Android VPN clients (`v2rayng://`, `hiddify://`, `sing-box://`).
-- **100% Custom Graphical Vector SVG Icons & Single-Tap UX:** Zero UI emojis anywhere in the codebase (enforced by automated `verify:core` audit) and instant first-tap response across every button, tab, card, and modal (`AnimatedPressable`).
-- **Strict 5-Tab Musical-Note Architecture:** `Home`, `Artists`, centered glowing `Search`, `Lyrics` (clean synced view with tap-line seek & tap-word translate), and `Library` — plus persistent Top Header Bar (`3D Crystal Logo`, `Note Shield` with live ping, `Notification Bell`, `Settings Gear`) and Floating Mini-Player.
-- **8 Switchable Structural UI Design Systems (`src/theme/uiStyles.ts`):** `Glassmorphism`, `Claymorphism`, `Neumorphism`, `Skeuomorphism`, `Skeuomorphic Hardware`, `Neo-Brutalism`, `Plasma Glow`, and `Hand-drawn Sketch`.
-- **9 Artistic Color Themes + Full-App Dynamic Cover Theme (`src/theme/coverThemeEngine.ts`):** Live cover-art color extraction with smooth color morphing and automatic WCAG AA (`>= 4.5:1`) contrast clamping.
-- **8 Dedicated Modals & Studios:** `Player` (Audio/Video + YouTube/SoundCloud/Spotify Embeds + PiP), `Audio Lab DSP` (10-band EQ), `Sonix DJ Studio` (spinning vinyl decks, waveforms, 16 sampler pads, XY filter pad), `Story / Reel Studio` (Canvas PNG + transparent sticker + MediaRecorder WebM with QR watermark), `Note Shield`, `AR Visualizer`, `AI & Social + Android Sync`, and `Power Utilities`.
-- **Android-First Adaptive Engine & 6 Config Plugins:** `WindowSizeClass` (Phones, Foldables/Flex Tabletop, Tablets/DeX, Android TV Leanback, Wear OS), API 26–36 GPU tiering, Android 13+ Monochrome Adaptive Icon, Predictive Back, and native Kotlin modules under `modules/`.
+- **New Strict 5-Tab Musical-Note Architecture:** `Home` | `Artists` (SQLite `followed_artists`) | centered glowing `Search` | **`Podcasts`** (dedicated Castbox/RSS hub) | `Library` (SQLite Custom Playlists + Local Android Audio Scanner). Full-screen `Lyrics` opens strictly as a modal from **Now Playing** (`player.tsx` → `Lyrics`) with zero language-picker clutter.
+- **SQLite Custom Playlists & Artist/Podcast Following (`src/db/sqliteDriver.native.ts`):** Create unlimited custom playlists (`+ New Playlist`), add from any track row or Now Playing (`+`), reorder/move/copy/remove tracks, follow artists and subscribe to podcasts — 100% persisted in local SQLite (`playlists`, `playlist_tracks`, `followed_artists`, `followed_podcasts`, `cached_lyrics`, `downloaded_media`).
+- **Zero-Mock Real Live API Engines (`src/features/`):**
+  - **YouTube Music (`youtubeClient.ts`):** Multi-instance Piped + Invidious + YouTube InnerTube failover + highest-bitrate stream extraction + official monetized embed playback.
+  - **Podcasts / Castbox RSS (`podcastClient.ts`):** Official Apple Podcasts search + Top Trending charts + `fast-xml-parser` direct publisher `<enclosure>` audio streaming + Chapters + Voice Boost + 30s clips + RSS/Castbox/OPML import & export.
+  - **SoundCloud (`soundcloudClient.ts`):** Automatic live public `client_id` discovery + `api-v2.soundcloud.com/search/tracks` & `/search/users` + progressive/HLS stream resolution + oEmbed fallback.
+  - **Spotify (`spotifyClient.ts`):** Zero-server OAuth 2.0 PKCE (`expo-auth-session`), Web API track/artist search, user playlists/likes sync, cross-platform Like/Follow, and zero-login oEmbed auto-stream matching.
+  - **Note Shield (`githubFetcher.ts`):** Connects to `amirmahdi73/proxy-migration` with verified GitHub proxy failover, multi-protocol URI parsing (`VLESS`, `VMess`, `Trojan`, `SS`, `Hysteria2`, `SOCKS5`, `HTTP`, `MTProto`), FIPS 180-4 SHA-256 deduplication, real RTT ping probes, 1-tap `expo-clipboard` copy, QR export, and `v2rayNG`/`Hiddify`/`sing-box` deep-links.
+  - **LRCLIB Synced Lyrics & 4-Language Offline Translation (`lyricsClient.ts`):** Real `.lrc` timestamps + SQLite offline cache + EN/FA/AR/ZH auto-translation on download.
+- **Real Local Android Audio, Downloads, 2-Deck DJ & Story Export:** `expo-media-library` (`READ_MEDIA_AUDIO`) local music scan, `expo-file-system` permanent downloads with 4-way delete, simultaneous 2-Deck DJ blending (`djAudioEngine.ts`), and native PNG/Sticker export via `react-native-view-shot` + `expo-sharing`.
+- **Real-Phone Android Visual & 1-Tap Fixes:** Smooth multi-stop SVG `<RadialGradient>` ambient nebula (zero flat circles), zero Android `elevation` on translucent glass cards (zero dark inner rectangles), high-opacity obsidian Mini-Player (`pointerEvents="box-none"`), `keyboardShouldPersistTaps="always"` everywhere, `useSafeAreaInsets()`, and 100% vector SVG icons (zero emojis).
 
 ## Quick Start
 

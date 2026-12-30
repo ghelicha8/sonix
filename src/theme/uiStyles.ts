@@ -205,18 +205,18 @@ export function getSurfaceTokens(
 
   switch (styleId) {
     case 'glassmorphism': {
-      const bg = isActive ? palette.primary : palette.surfaceGlass;
+      const bg = isActive
+        ? palette.primary
+        : dark
+          ? 'rgba(15, 23, 42, 0.80)'
+          : 'rgba(255, 255, 255, 0.86)';
       return {
         container: {
           backgroundColor: bg,
           borderRadius: radius,
           borderWidth: 1,
           borderColor: isActive ? palette.primary : palette.border,
-          shadowColor: palette.primary,
-          shadowOpacity: dark ? 0.22 : 0.12,
-          shadowRadius: 18,
-          shadowOffset: { width: 0, height: 8 },
-          elevation: 6,
+          // CRITICAL FOR ANDROID: NEVER set `elevation` on translucent rgba() surfaces (causes dark inner rectangle box).
         },
         webExtra: {
           backdropFilter: allowBlur ? 'blur(22px) saturate(165%)' : 'none',
@@ -366,18 +366,13 @@ export function getSurfaceTokens(
     }
 
     case 'plasma-glow': {
-      const bg = isActive ? palette.primary : dark ? 'rgba(14, 12, 34, 0.84)' : 'rgba(255,255,255,0.86)';
+      const bg = isActive ? palette.primary : dark ? 'rgba(14, 12, 34, 0.86)' : 'rgba(255,255,255,0.88)';
       return {
         container: {
           backgroundColor: bg,
           borderRadius: radius,
           borderWidth: 1.5,
           borderColor: isActive ? palette.accent : palette.primary,
-          shadowColor: palette.primary,
-          shadowOpacity: 0.78,
-          shadowRadius: 22,
-          shadowOffset: { width: 0, height: 0 },
-          elevation: 12,
         },
         webExtra: {
           backdropFilter: allowBlur ? 'blur(18px)' : 'none',

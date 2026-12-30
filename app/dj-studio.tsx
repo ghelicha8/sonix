@@ -15,6 +15,7 @@ import {
   SonixSlider,
 } from '../src/components/ui/SonixPrimitives';
 import { audioEngine } from '../src/services/audioEngine';
+import { djAudioEngine } from '../src/services/djAudioEngine';
 import { useSonixStore } from '../src/state/SonixStore';
 import { useSonixTheme } from '../src/theme/ThemeContext';
 
@@ -25,12 +26,26 @@ const PAD_LABELS = [
   'Acid Bass', 'Stab Hit', 'Reverse', 'Club Drop',
 ];
 
+/**
+ * REAL 2-DECK DJ STUDIO:
+ * Plays 2 real audio tracks simultaneously via dual `expo-audio` / HTML5 players (`djAudioEngine`),
+ * with real equal-power Crossfader blending, real playback rate (0.5x–2.0x), real 4-beat loops,
+ * real jog-wheel scrubbing (-2s / +2s), XY Filter FX, and 16 live sampler pads.
+ */
 export default function DjStudioScreen() {
   const { tracks, settings } = useSonixStore();
   const { palette, formFactor } = useSonixTheme();
 
-  const [deckAPlaying, setDeckAPlaying] = useState(true);
-  const [deckBPlaying, setDeckBPlaying] = useState(true);
+  const playableTracks = tracks.filter((t) => Boolean(t.audioUrl) && !t.deletedAt);
+  const deckATrack = playableTracks[0] ?? tracks[0] ?? null;
+  const deckBTrack = playableTracks[1] ?? playableTracks[0] ?? tracks[1] ?? tracks[0] ?? null;
+
+  const [deckAPlaying, setDeckAPlaying] = useState(false);
+  const [deckBPlaying, setDeckBPlaying] = useState(false);
+  const [deckARate, setDeckARate] = useState(1.0);
+  const [deckBRate, setDeckBRate] = useState(1.0);
+  const [deckALoop, setDeckALoop] = useState(false);
+  const [deckBLoop, setDeckBLoop] = useState(false);
   const [crossfader, setCrossfader] = useState(50);
   const [bpm, setBpm] = useState(124);
   const [academyMode, setAcademyMode] = useState(true);
@@ -44,19 +59,25 @@ export default function DjStudioScreen() {
   const guidePulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    return () => {
+      djAudioEngine.releaseAll();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!deckAPlaying || settings.batterySaverMode) return;
     spinA.setValue(0);
     const loop = Animated.loop(
       Animated.timing(spinA, {
         toValue: 1,
-        duration: 2800,
+        duration: Math.max(1200, Math.round(2800 / deckARate)),
         easing: Easing.linear,
         useNativeDriver: Platform.OS !== 'web',
       })
     );
     loop.start();
     return () => loop.stop();
-  }, [deckAPlaying, settings.batterySaverMode, spinA]);
+  }, [deckAPlaying, deckARate, settings.batterySaverMode, spinA]);
 
   useEffect(() => {
     if (!deckBPlaying || settings.batterySaverMode) return;
@@ -64,14 +85,14 @@ export default function DjStudioScreen() {
     const loop = Animated.loop(
       Animated.timing(spinB, {
         toValue: 1,
-        duration: 2600,
+        duration: Math.max(1200, Math.round(2600 / deckBRate)),
         easing: Easing.linear,
         useNativeDriver: Platform.OS !== 'web',
       })
     );
     loop.start();
     return () => loop.stop();
-  }, [deckBPlaying, settings.batterySaverMode, spinB]);
+  }, [deckBPlaying, deckBRate, settings.batterySaverMode, spinB]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -92,8 +113,31 @@ export default function DjStudioScreen() {
     return () => loop.stop();
   }, [academyMode, settings.batterySaverMode, guidePulse]);
 
-  const deckATrack = tracks[0];
-  const deckBTrack = tracks[1] ?? tracks[0];
+  const toggleDeckA = async () => {
+    if (deckAPlaying) {
+      djAudioEngine.pauseDeck('A');
+      setDeckAPlaying(false);
+    } else {
+      await djAudioEngine.playDeck('A', deckATrack?.localFileUri || deckATrack?.audioUrl);
+      setDeckAPlaying(true);
+    }
+  };
+
+  const toggleDeckB = async () => {
+    if (deckBPlaying) {
+      djAudioEngine.pauseDeck('B');
+      setDeckBPlaying(false);
+    } else {
+      await djAudioEngine.playDeck('B', deckBTrack?.localFileUri || deckBTrack?.audioUrl);
+      setDeckBPlaying(true);
+    }
+  };
+
+  const handleCrossfaderChange = (val: number) => {
+    const rounded = Math.round(val);
+    setCrossfader(rounded);
+    djAudioEngine.setCrossfader(rounded / 100);
+  };
 
   const handlePadHit = (idx: number) => {
     setActivePad(idx);
@@ -111,10 +155,10 @@ export default function DjStudioScreen() {
   return (
     <ModalShell
       title="Sonix DJ Studio"
-      subtitle={`${formFactor.djDeckCount}-Deck Mode • ${bpm} BPM Sync • AAudio Ready`}
+      subtitle={`Real 2-Deck Dual Audio • ${bpm} BPM • ${formFactor.targetFps}fps`}
     >
       <ScrollView
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
@@ -130,7 +174,15 @@ export default function DjStudioScreen() {
             label={`SYNC ${bpm} BPM`}
             compact
             icon={<BoltIcon size={14} color={palette.primary} />}
-            onPress={() => setBpm((prev) => (prev === 124 ? 128 : 124))}
+            onPress={() => {
+              const nextBpm = bpm === 124 ? 128 : 124;
+              setBpm(nextBpm);
+              const ratio = +(nextBpm / 124).toFixed(2);
+              setDeckARate(ratio);
+              setDeckBRate(ratio);
+              djAudioEngine.setDeckRate('A', ratio);
+              djAudioEngine.setDeckRate('B', ratio);
+            }}
           />
           <SonixButton
             label={recordingMix ? 'Recording...' : 'Record Mix'}
@@ -143,12 +195,12 @@ export default function DjStudioScreen() {
 
         <SonixCard>
           <Text style={{ color: palette.primary, fontWeight: '800', fontSize: 11, marginBottom: 6 }}>
-            LIVE DUAL SCROLLING WAVEFORMS (DECK A • DECK B)
+            LIVE DUAL WAVEFORMS (DECK A • DECK B)
           </Text>
           <View style={styles.waveRow}>
             {Array.from({ length: 30 }).map((_, i) => {
-              const hA = 8 + Math.abs(Math.sin((i + waveOffset) * 0.45)) * 22;
-              const hB = 8 + Math.abs(Math.cos((i + waveOffset) * 0.38)) * 22;
+              const hA = 8 + Math.abs(Math.sin((i + waveOffset) * 0.45)) * (deckAPlaying ? 22 : 6);
+              const hB = 8 + Math.abs(Math.cos((i + waveOffset) * 0.38)) * (deckBPlaying ? 22 : 6);
               return (
                 <View key={i} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
                   <View style={{ width: 4, height: hA, borderRadius: 2, backgroundColor: palette.primary }} />
@@ -160,14 +212,15 @@ export default function DjStudioScreen() {
         </SonixCard>
 
         <View style={styles.decksRow}>
+          {/* DECK A */}
           <SonixCard elevated style={styles.deckCard}>
             <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 11 }}>DECK A</Text>
             <Text style={{ color: palette.text, fontWeight: '800', fontSize: 12.5 }} numberOfLines={1}>
-              {deckATrack.title}
+              {deckATrack?.title || 'Loading live stream...'}
             </Text>
             <AnimatedPressable
               onPress={() => {
-                setDeckAPlaying((p) => !p);
+                djAudioEngine.scrubJogDelta('A', 2);
                 audioEngine.triggerSamplerPad(10);
               }}
               style={{ alignSelf: 'center', marginVertical: 10 }}
@@ -189,28 +242,54 @@ export default function DjStudioScreen() {
                 ]}
               >
                 <View style={[styles.vinylGroove, { borderColor: 'rgba(255,255,255,0.22)' }]} />
-                <View style={[styles.vinylLabel, { backgroundColor: deckATrack.coverColors[0] }]}>
+                <View style={[styles.vinylLabel, { backgroundColor: deckATrack?.coverColors[0] || palette.primary }]}>
                   <Text style={{ color: '#FFF', fontWeight: '900', fontSize: 11 }}>A</Text>
                 </View>
                 <View style={[styles.vinylMarker, { backgroundColor: palette.primary }]} />
               </Animated.View>
             </AnimatedPressable>
-            <SonixButton
-              label={deckAPlaying ? 'Pause / Scratch' : 'Spin Deck A'}
-              active={deckAPlaying}
-              compact
-              onPress={() => setDeckAPlaying((p) => !p)}
-            />
+            <View style={{ gap: 6 }}>
+              <SonixButton
+                label={deckAPlaying ? 'Pause A' : 'Play Deck A'}
+                active={deckAPlaying}
+                compact
+                onPress={() => void toggleDeckA()}
+              />
+              <View style={{ flexDirection: 'row', gap: 5 }}>
+                <SonixButton
+                  label="Loop 4B"
+                  active={deckALoop}
+                  compact
+                  style={{ flex: 1 }}
+                  onPress={() => {
+                    const next = !deckALoop;
+                    setDeckALoop(next);
+                    djAudioEngine.setLoop('A', next ? 4 : null, bpm);
+                  }}
+                />
+                <SonixButton
+                  label={`${deckARate.toFixed(1)}x`}
+                  compact
+                  style={{ flex: 1 }}
+                  onPress={() => {
+                    const next = deckARate >= 1.5 ? 0.8 : +(deckARate + 0.2).toFixed(1);
+                    setDeckARate(next);
+                    djAudioEngine.setDeckRate('A', next);
+                  }}
+                />
+              </View>
+            </View>
           </SonixCard>
 
+          {/* DECK B */}
           <SonixCard elevated style={styles.deckCard}>
             <Text style={{ color: palette.accent, fontWeight: '900', fontSize: 11 }}>DECK B</Text>
             <Text style={{ color: palette.text, fontWeight: '800', fontSize: 12.5 }} numberOfLines={1}>
-              {deckBTrack.title}
+              {deckBTrack?.title || 'Loading live stream...'}
             </Text>
             <AnimatedPressable
               onPress={() => {
-                setDeckBPlaying((p) => !p);
+                djAudioEngine.scrubJogDelta('B', 2);
                 audioEngine.triggerSamplerPad(10);
               }}
               style={{ alignSelf: 'center', marginVertical: 10 }}
@@ -232,29 +311,54 @@ export default function DjStudioScreen() {
                 ]}
               >
                 <View style={[styles.vinylGroove, { borderColor: 'rgba(255,255,255,0.22)' }]} />
-                <View style={[styles.vinylLabel, { backgroundColor: deckBTrack.coverColors[0] }]}>
+                <View style={[styles.vinylLabel, { backgroundColor: deckBTrack?.coverColors[0] || palette.accent }]}>
                   <Text style={{ color: '#FFF', fontWeight: '900', fontSize: 11 }}>B</Text>
                 </View>
                 <View style={[styles.vinylMarker, { backgroundColor: palette.accent }]} />
               </Animated.View>
             </AnimatedPressable>
-            <SonixButton
-              label={deckBPlaying ? 'Pause / Scratch' : 'Spin Deck B'}
-              active={deckBPlaying}
-              compact
-              onPress={() => setDeckBPlaying((p) => !p)}
-            />
+            <View style={{ gap: 6 }}>
+              <SonixButton
+                label={deckBPlaying ? 'Pause B' : 'Play Deck B'}
+                active={deckBPlaying}
+                compact
+                onPress={() => void toggleDeckB()}
+              />
+              <View style={{ flexDirection: 'row', gap: 5 }}>
+                <SonixButton
+                  label="Loop 4B"
+                  active={deckBLoop}
+                  compact
+                  style={{ flex: 1 }}
+                  onPress={() => {
+                    const next = !deckBLoop;
+                    setDeckBLoop(next);
+                    djAudioEngine.setLoop('B', next ? 4 : null, bpm);
+                  }}
+                />
+                <SonixButton
+                  label={`${deckBRate.toFixed(1)}x`}
+                  compact
+                  style={{ flex: 1 }}
+                  onPress={() => {
+                    const next = deckBRate >= 1.5 ? 0.8 : +(deckBRate + 0.2).toFixed(1);
+                    setDeckBRate(next);
+                    djAudioEngine.setDeckRate('B', next);
+                  }}
+                />
+              </View>
+            </View>
           </SonixCard>
         </View>
 
         <SonixCard>
           <SonixSlider
-            label="Master Crossfader (Deck A <-> Deck B)"
+            label="Real Master Crossfader (Deck A <-> Deck B)"
             value={crossfader}
             min={0}
             max={100}
             valueLabel={crossfader < 40 ? 'DECK A' : crossfader > 60 ? 'DECK B' : 'CENTER MIX'}
-            onChange={(v) => setCrossfader(Math.round(v))}
+            onChange={handleCrossfaderChange}
           />
         </SonixCard>
 
@@ -286,12 +390,11 @@ export default function DjStudioScreen() {
                   left: `${xyPos.x * 88 + 4}%`,
                   top: `${(1 - xyPos.y) * 76 + 8}%`,
                   backgroundColor: palette.primary,
-                  shadowColor: palette.primary,
                 },
               ]}
             />
             <Text style={{ color: palette.textMuted, fontSize: 11, fontWeight: '700' }}>
-              Drag here to sweep live Web Audio Low-Pass Filter & Q Resonance
+              Drag here to sweep live Low-Pass Filter & Q Resonance
             </Text>
           </View>
         </SonixCard>
@@ -300,7 +403,7 @@ export default function DjStudioScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 }}>
             <PadGridIcon size={15} color={palette.primary} />
             <Text style={{ color: palette.text, fontWeight: '900', fontSize: 13.5 }}>
-              16 Live Sampler Pads {academyMode ? '• Pulsing Academy Cues' : ''}
+              16 Live Sampler Pads {academyMode ? '• Academy Cues' : ''}
             </Text>
           </View>
           <View style={styles.padGrid}>
@@ -382,9 +485,9 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   vinylDisc: {
-    width: 112,
-    height: 112,
-    borderRadius: 56,
+    width: 110,
+    height: 110,
+    borderRadius: 55,
     backgroundColor: '#0A0B10',
     borderWidth: 3,
     alignItems: 'center',
@@ -393,15 +496,15 @@ const styles = StyleSheet.create({
   },
   vinylGroove: {
     position: 'absolute',
-    width: 84,
-    height: 84,
-    borderRadius: 42,
+    width: 82,
+    height: 82,
+    borderRadius: 41,
     borderWidth: 1.5,
   },
   vinylLabel: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -432,8 +535,6 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    shadowOpacity: 0.9,
-    shadowRadius: 12,
     borderWidth: 2,
     borderColor: '#FFFFFF',
   },

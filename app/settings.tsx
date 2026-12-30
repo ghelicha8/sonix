@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   CheckIcon,
   ChevronIcon,
@@ -23,7 +23,7 @@ import {
   SonixSlider,
   SonixToggle,
 } from '../src/components/ui/SonixPrimitives';
-import { buildPlatformOAuthUrl } from '../src/services/platformAdapters';
+import { getSpotifyRedirectUri } from '../src/features/aggregator/spotifyClient';
 import { useSonixStore } from '../src/state/SonixStore';
 import { COLOR_THEME_LIST } from '../src/theme/palettes';
 import { useSonixTheme } from '../src/theme/ThemeContext';
@@ -34,7 +34,14 @@ type SectionKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { settings, updateSettings, currentTrack, refreshLiveCatalog } = useSonixStore();
+  const {
+    settings,
+    updateSettings,
+    currentTrack,
+    refreshLiveCatalog,
+    connectSpotifyPKCE,
+    syncSpotifyAccount,
+  } = useSonixStore();
   const { palette, uiStyle, t, isRTL, formFactor } = useSonixTheme();
   const [openSections, setOpenSections] = useState<Record<SectionKey, boolean>>({
     A: true,
@@ -110,7 +117,7 @@ export default function SettingsScreen() {
     >
       <ScrollView
         style={{ flex: 1 }}
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
@@ -267,7 +274,7 @@ export default function SettingsScreen() {
                     {t.settings.dynamicCoverDesc}
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 6, marginTop: 6, alignItems: 'center' }}>
-                    {currentTrack.coverColors.map((col, idx) => (
+                    {(currentTrack?.coverColors ?? ['#0284C7', '#38BDF8', '#A855F7']).map((col, idx) => (
                       <View
                         key={idx}
                         style={{
@@ -281,7 +288,7 @@ export default function SettingsScreen() {
                       />
                     ))}
                     <Text style={{ color: palette.primary, fontSize: 11, fontWeight: '800' }} numberOfLines={1}>
-                      {currentTrack.title}
+                      {currentTrack?.title || 'Active Cover Art'}
                     </Text>
                   </View>
                 </View>
@@ -431,26 +438,70 @@ export default function SettingsScreen() {
                       />
                     }
                     onPress={() => {
-                      const next = !settings.oauthConnections[plat];
                       updateSettings({
-                        oauthConnections: { ...settings.oauthConnections, [plat]: next },
+                        oauthConnections: {
+                          ...settings.oauthConnections,
+                          [plat]: !settings.oauthConnections[plat],
+                        },
                       });
-                      if (next) {
-                        void Linking.canOpenURL(buildPlatformOAuthUrl(plat)).catch(() => {});
-                      }
                     }}
                   />
                 ))}
               </View>
 
-              {/* Real Spotify Web API Token (Optional upgrade over zero-login live catalog) */}
+              {/* Zero-Server Official Spotify OAuth 2.0 PKCE Setup */}
+              <Text style={[styles.label, { color: palette.text, marginTop: 6 }]}>
+                Spotify OAuth 2.0 PKCE (Zero-Server — No Client Secret Needed)
+              </Text>
+              <Text style={{ color: palette.textMuted, fontSize: 11.5, lineHeight: 17 }}>
+                1) Create a free app at developer.spotify.com/dashboard{'\n'}
+                2) Add Redirect URI: {getSpotifyRedirectUri()} (or sonix://spotify-callback){'\n'}
+                3) Paste Client ID below and tap Connect Spotify (PKCE).
+              </Text>
+              <TextInput
+                value={settings.spotifyClientId}
+                onChangeText={(txt) => updateSettings({ spotifyClientId: txt })}
+                placeholder="Spotify Developer Client ID (32-char hex)"
+                placeholderTextColor={palette.textMuted}
+                autoCapitalize="none"
+                style={[
+                  styles.textInput,
+                  {
+                    color: palette.text,
+                    borderColor: palette.border,
+                    backgroundColor: palette.backgroundSecondary,
+                  },
+                ]}
+              />
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <SonixButton
+                  label="Connect Spotify (PKCE)"
+                  active
+                  compact
+                  onPress={async () => {
+                    const res = await connectSpotifyPKCE(settings.spotifyClientId);
+                    setSyncNotice(res.message);
+                  }}
+                  style={{ flex: 1 }}
+                />
+                <SonixButton
+                  label="Sync Playlists & Likes"
+                  compact
+                  onPress={async () => {
+                    const msg = await syncSpotifyAccount();
+                    setSyncNotice(msg);
+                  }}
+                  style={{ flex: 1 }}
+                />
+              </View>
+
               <Text style={[styles.label, { color: palette.text, marginTop: 4 }]}>
-                Spotify Web API OAuth Token (Optional Personal Library Sync)
+                Or Paste Spotify Access Token Directly (Optional)
               </Text>
               <TextInput
                 value={settings.spotifyAccessToken}
                 onChangeText={(txt) => updateSettings({ spotifyAccessToken: txt })}
-                placeholder="Paste Spotify Bearer token (optional — open catalog works without login)"
+                placeholder="Bearer token (open catalog works without login)"
                 placeholderTextColor={palette.textMuted}
                 secureTextEntry
                 style={[
@@ -465,13 +516,13 @@ export default function SettingsScreen() {
 
               {/* Real Castbox / Podcast RSS Feed URL */}
               <Text style={[styles.label, { color: palette.text }]}>
-                Default Castbox / Podcast RSS Feed URL
+                Custom Castbox / Podcast RSS Feed URL
               </Text>
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                 <TextInput
                   value={settings.customPodcastRssUrl}
                   onChangeText={(txt) => updateSettings({ customPodcastRssUrl: txt })}
-                  placeholder="https://lexfridman.com/feed/podcast/"
+                  placeholder="https://feeds.megaphone.fm/..."
                   placeholderTextColor={palette.textMuted}
                   style={[
                     styles.textInput,
@@ -489,7 +540,7 @@ export default function SettingsScreen() {
                   compact
                   onPress={async () => {
                     await refreshLiveCatalog();
-                    setSyncNotice('Live 4-platform catalog & Castbox RSS synced.');
+                    setSyncNotice('Live 4-platform streams synced.');
                     setTimeout(() => setSyncNotice(null), 2600);
                   }}
                 />

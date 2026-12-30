@@ -1,21 +1,30 @@
+import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Platform,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import {
   DjTurntableIcon,
+  DownloadIcon,
   MusicalNoteIcon,
   PlatformIcon,
   PlayPauseIcon,
+  PlusCircleIcon,
+  QueueListIcon,
+  RepeatIcon,
+  ShareExternalIcon,
+  ShuffleIcon,
   SkipIcon,
   SlidersDspIcon,
   SparklesIcon,
+  TabLyricsNoteIcon,
   VideoFilmIcon,
 } from '../src/components/icons/MusicalNoteIcons';
 import { ModalShell } from '../src/components/layout/ModalShell';
@@ -34,24 +43,37 @@ import { useSonixTheme } from '../src/theme/ThemeContext';
 export default function PlayerScreen() {
   const router = useRouter();
   const {
+    tracks,
     currentTrack,
     isPlaying,
     positionSec,
+    shuffleEnabled,
+    repeatMode,
+    toggleShuffle,
+    cycleRepeatMode,
+    playTrack,
     togglePlayPause,
     nextTrack,
     prevTrack,
     seekTo,
     favoriteIds,
     toggleFavorite,
+    openPlaylistPicker,
+    downloadTrackOffline,
     settings,
   } = useSonixStore();
-  const { palette, formFactor } = useSonixTheme();
+  const { palette } = useSonixTheme();
 
   const hasEmbed = Boolean(
-    currentTrack.embedUrl || currentTrack.youtubeId || currentTrack.soundcloudUrl || currentTrack.spotifyId
+    currentTrack &&
+      (currentTrack.embedUrl || currentTrack.youtubeId || currentTrack.soundcloudUrl || currentTrack.spotifyId)
   );
-  const [mode, setMode] = useState<'audio' | 'video'>(hasEmbed && !currentTrack.audioUrl ? 'video' : 'audio');
+  const [mode, setMode] = useState<'audio' | 'video'>(
+    hasEmbed && !currentTrack?.audioUrl ? 'video' : 'audio'
+  );
   const [pipActive, setPipActive] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
   const [bars, setBars] = useState<number[]>(Array(28).fill(0.35));
 
   const pillSlide = useRef(new Animated.Value(mode === 'audio' ? 0 : 1)).current;
@@ -59,10 +81,12 @@ export default function PlayerScreen() {
   const phaseRef = useRef(0);
 
   useEffect(() => {
-    if (hasEmbed && !currentTrack.audioUrl) {
+    if (hasEmbed && !currentTrack?.audioUrl) {
       setMode('video');
+    } else if (currentTrack?.audioUrl) {
+      setMode('audio');
     }
-  }, [currentTrack.id, hasEmbed, currentTrack.audioUrl]);
+  }, [currentTrack?.id, hasEmbed, currentTrack?.audioUrl]);
 
   useEffect(() => {
     Animated.spring(pillSlide, {
@@ -93,23 +117,63 @@ export default function PlayerScreen() {
     return () => loop.stop();
   }, [isPlaying, settings.batterySaverMode, haloAnim]);
 
-  const progressRatio = positionSec / Math.max(1, currentTrack.durationSec);
-  const isLiked = favoriteIds.includes(currentTrack.id);
-
   const fmt = (sec: number) =>
     `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+
+  if (!currentTrack) {
+    return (
+      <ModalShell title="Now Playing" subtitle="Ready for live streams">
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 }}>
+          <MusicalNoteIcon size={36} color={palette.primary} />
+          <Text style={{ color: palette.text, fontWeight: '900', fontSize: 16 }}>
+            No active track selected
+          </Text>
+          <SonixButton label="Browse Live Search" active onPress={() => router.replace('/search')} />
+        </View>
+      </ModalShell>
+    );
+  }
+
+  const progressRatio = positionSec / Math.max(1, currentTrack.durationSec);
+  const isLiked = favoriteIds.includes(currentTrack.id);
+  const queueTracks = tracks.filter((t) => !t.deletedAt && !t.inPrivateVault).slice(0, 15);
+
+  const handleShare = async () => {
+    const shareText = `Listening to "${currentTrack.title}" by ${currentTrack.artistName} on Sonix ${
+      currentTrack.externalUrl || currentTrack.audioUrl || ''
+    }`.trim();
+    try {
+      if (Platform.OS !== 'web') {
+        await Share.share({ message: shareText });
+      } else {
+        await Clipboard.setStringAsync(shareText);
+        setToast('Track share link copied to clipboard.');
+        setTimeout(() => setToast(null), 2000);
+      }
+    } catch {
+      await Clipboard.setStringAsync(shareText);
+      setToast('Track share link copied to clipboard.');
+      setTimeout(() => setToast(null), 2000);
+    }
+  };
 
   return (
     <ModalShell
       title="Now Playing"
-      subtitle={`${currentTrack.platform.toUpperCase()} • ${currentTrack.audioUrl ? 'DIRECT AUDIO' : 'EMBED PLAYER'} • ${formFactor.targetFps}fps`}
+      subtitle={`${currentTrack.platform.toUpperCase()} • ${currentTrack.audioUrl ? 'DIRECT AUDIO' : 'EMBED PLAYER'}`}
     >
       <ScrollView
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
-        {/* Sliding Audio | Video / Embed Pill */}
+        {toast && (
+          <SonixCard style={{ borderColor: palette.primary }}>
+            <Text style={{ color: palette.primary, fontSize: 12, fontWeight: '800' }}>{toast}</Text>
+          </SonixCard>
+        )}
+
+        {/* Sliding Audio | Video / Official Monetized Embed Pill */}
         <View style={[styles.modePillWrap, { backgroundColor: palette.surfaceElevated, borderColor: palette.border }]}>
           <Animated.View
             style={[
@@ -141,13 +205,13 @@ export default function PlayerScreen() {
           </AnimatedPressable>
         </View>
 
-        {/* Centerpiece: Real YouTube / SoundCloud / Spotify Embedded Player OR High-Res Cover Art */}
+        {/* Centerpiece: Official YouTube / SoundCloud / Spotify Embed OR High-Res Cover Art */}
         {mode === 'video' && hasEmbed ? (
           <SonixCard elevated style={{ padding: 8 }}>
             <EmbeddedPlatformPlayer track={currentTrack} autoplay={isPlaying} height={230} />
             <View style={[styles.rowBetween, { marginTop: 10, gap: 8 }]}>
               <Text style={{ color: palette.textMuted, fontSize: 11.5, flex: 1 }} numberOfLines={1}>
-                Mode: {settings.videoPlaybackMode} ({settings.pipDataSaverQuality})
+                Official Artist Revenue Mode • {settings.pipDataSaverQuality}
               </Text>
               <SonixButton
                 label={pipActive ? 'PiP Active' : 'Enter PiP'}
@@ -164,40 +228,47 @@ export default function PlayerScreen() {
                 styles.haloRing,
                 {
                   borderColor: palette.primary,
-                  shadowColor: palette.primary,
                   transform: [
                     {
                       scale: haloAnim.interpolate({
                         inputRange: [0, 1],
-                        outputRange: [1, 1.05],
+                        outputRange: [1, 1.04],
                       }),
                     },
                   ],
                 },
               ]}
             >
-              <TrackCoverArt track={currentTrack} size={220} radius={28} />
+              <TrackCoverArt track={currentTrack} size={216} radius={28} />
             </Animated.View>
           </View>
         )}
 
-        {/* Track Title, Platform Badge & Musical Note Heart */}
+        {/* Track Title, Platform Badge, Add to Playlist & Heart */}
         <View style={styles.titleRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: palette.text, fontSize: 20, fontWeight: '900' }} numberOfLines={2}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ color: palette.text, fontSize: 19, fontWeight: '900' }} numberOfLines={2}>
               {currentTrack.title}
             </Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
               <PlatformIcon platform={currentTrack.platform} size={15} />
-              <Text style={{ color: palette.primary, fontSize: 13.5, fontWeight: '700' }} numberOfLines={1}>
+              <Text style={{ color: palette.primary, fontSize: 13, fontWeight: '700', flex: 1 }} numberOfLines={1}>
                 {currentTrack.artistName} • {currentTrack.album}
               </Text>
             </View>
           </View>
+          <AnimatedPressable
+            onPress={() => openPlaylistPicker(currentTrack)}
+            haptic
+            style={[styles.roundIconBtn, { backgroundColor: palette.surfaceElevated, borderColor: palette.border }]}
+            accessibilityLabel="Add to Playlist"
+          >
+            <PlusCircleIcon size={20} color={palette.primary} />
+          </AnimatedPressable>
           <HeartBeatButton
             liked={isLiked}
             onPress={() => toggleFavorite(currentTrack.id)}
-            size={28}
+            size={26}
           />
         </View>
 
@@ -231,27 +302,136 @@ export default function PlayerScreen() {
           </View>
         </SonixCard>
 
-        {/* Transport Controls */}
+        {/* Primary Transport Row: Shuffle | Prev | Play/Pause | Next | Repeat */}
         <View style={styles.transportRow}>
-          <SonixButton label="-5s" compact onPress={() => seekTo(positionSec - 5)} />
-          <AnimatedPressable onPress={prevTrack} haptic style={styles.skipBtn}>
+          <AnimatedPressable
+            onPress={toggleShuffle}
+            haptic
+            style={[
+              styles.roundIconBtn,
+              {
+                backgroundColor: shuffleEnabled ? palette.primary : palette.surfaceElevated,
+                borderColor: shuffleEnabled ? palette.primary : palette.border,
+              },
+            ]}
+            accessibilityLabel="Shuffle"
+          >
+            <ShuffleIcon size={18} color={shuffleEnabled ? palette.textOnPrimary : palette.textMuted} />
+          </AnimatedPressable>
+
+          <AnimatedPressable onPress={prevTrack} haptic style={styles.skipBtn} accessibilityLabel="Previous">
             <SkipIcon direction="prev" size={24} color={palette.text} />
           </AnimatedPressable>
+
           <AnimatedPressable
             onPress={togglePlayPause}
             haptic
-            style={[
-              styles.playHeroBtn,
-              { backgroundColor: palette.primary, shadowColor: palette.primary },
-            ]}
+            style={[styles.playHeroBtn, { backgroundColor: palette.primary }]}
+            accessibilityLabel="Play Pause"
           >
             <PlayPauseIcon playing={isPlaying} size={28} color={palette.textOnPrimary} />
           </AnimatedPressable>
-          <AnimatedPressable onPress={nextTrack} haptic style={styles.skipBtn}>
+
+          <AnimatedPressable onPress={nextTrack} haptic style={styles.skipBtn} accessibilityLabel="Next">
             <SkipIcon direction="next" size={24} color={palette.text} />
           </AnimatedPressable>
+
+          <AnimatedPressable
+            onPress={cycleRepeatMode}
+            haptic
+            style={[
+              styles.roundIconBtn,
+              {
+                backgroundColor: repeatMode !== 'off' ? palette.primary : palette.surfaceElevated,
+                borderColor: repeatMode !== 'off' ? palette.primary : palette.border,
+              },
+            ]}
+            accessibilityLabel="Repeat"
+          >
+            <RepeatIcon
+              size={18}
+              color={repeatMode !== 'off' ? palette.textOnPrimary : palette.textMuted}
+              one={repeatMode === 'one'}
+            />
+          </AnimatedPressable>
+        </View>
+
+        {/* Quick Seek (-5s / +5s) + Primary Player Actions: Lyrics | Queue | Download | Share */}
+        <View style={styles.actionGrid}>
+          <SonixButton label="-5s" compact onPress={() => seekTo(positionSec - 5)} />
+          <SonixButton
+            label="Lyrics"
+            active
+            compact
+            icon={<TabLyricsNoteIcon size={15} color={palette.textOnPrimary} filled />}
+            onPress={() => router.push('/lyrics')}
+          />
+          <SonixButton
+            label={`Queue (${queueTracks.length})`}
+            active={queueOpen}
+            compact
+            icon={<QueueListIcon size={15} color={queueOpen ? palette.textOnPrimary : palette.primary} />}
+            onPress={() => setQueueOpen((q) => !q)}
+          />
+          <SonixButton
+            label={currentTrack.offlineDownloaded ? 'Saved' : 'Save'}
+            active={currentTrack.offlineDownloaded}
+            compact
+            icon={
+              <DownloadIcon
+                size={14}
+                color={currentTrack.offlineDownloaded ? palette.textOnPrimary : palette.primary}
+              />
+            }
+            onPress={async () => {
+              const ok = await downloadTrackOffline(currentTrack);
+              setToast(ok ? 'Saved permanently offline + 4-language lyrics cached.' : 'No direct stream URL to save.');
+              setTimeout(() => setToast(null), 2400);
+            }}
+          />
+          <SonixButton
+            label="Share"
+            compact
+            icon={<ShareExternalIcon size={14} color={palette.primary} />}
+            onPress={() => void handleShare()}
+          />
           <SonixButton label="+5s" compact onPress={() => seekTo(positionSec + 5)} />
         </View>
+
+        {/* Collapsible Live Up-Next Queue */}
+        {queueOpen && (
+          <SonixCard style={{ borderColor: palette.primary, gap: 8 }}>
+            <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 13 }}>
+              Up Next Queue ({queueTracks.length})
+            </Text>
+            {queueTracks.map((tr) => {
+              const isCur = tr.id === currentTrack.id;
+              return (
+                <AnimatedPressable
+                  key={tr.id}
+                  onPress={() => playTrack(tr)}
+                  style={[
+                    styles.queueRow,
+                    {
+                      backgroundColor: palette.surfaceElevated,
+                      borderColor: isCur ? palette.primary : palette.border,
+                    },
+                  ]}
+                >
+                  <TrackCoverArt track={tr} size={36} radius={8} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ color: isCur ? palette.primary : palette.text, fontWeight: '800', fontSize: 12.5 }} numberOfLines={1}>
+                      {tr.title}
+                    </Text>
+                    <Text style={{ color: palette.textMuted, fontSize: 11 }} numberOfLines={1}>
+                      {tr.artistName} • {tr.platform.toUpperCase()}
+                    </Text>
+                  </View>
+                </AnimatedPressable>
+              );
+            })}
+          </SonixCard>
+        )}
 
         {/* Dedicated Studio Shortcuts */}
         <View style={styles.studioBar}>
@@ -288,8 +468,8 @@ export default function PlayerScreen() {
 const styles = StyleSheet.create({
   container: {
     padding: 16,
-    gap: 16,
-    paddingBottom: 40,
+    gap: 15,
+    paddingBottom: 48,
   },
   modePillWrap: {
     flexDirection: 'row',
@@ -320,20 +500,25 @@ const styles = StyleSheet.create({
   coverStage: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
+    paddingVertical: 6,
   },
   haloRing: {
     padding: 10,
     borderRadius: 36,
     borderWidth: 2,
-    shadowOpacity: 0.55,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 0 },
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
+  },
+  roundIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   waveformRow: {
     flexDirection: 'row',
@@ -351,10 +536,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 14,
+    gap: 12,
   },
   skipBtn: {
-    padding: 12,
+    padding: 10,
   },
   playHeroBtn: {
     width: 68,
@@ -362,10 +547,20 @@ const styles = StyleSheet.create({
     borderRadius: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowOpacity: 0.6,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 10,
+  },
+  actionGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  queueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 8,
+    borderRadius: 12,
+    borderWidth: 1,
   },
   studioBar: {
     flexDirection: 'row',
