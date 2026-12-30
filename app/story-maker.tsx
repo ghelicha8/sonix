@@ -8,7 +8,17 @@ import {
   Text,
   View,
 } from 'react-native';
-import { QrCodeSvg, SonixCrystalLogo } from '../src/components/icons/MusicalNoteIcons';
+import {
+  CassetteIcon,
+  CheckIcon,
+  ImageFrameIcon,
+  MusicalNoteIcon,
+  QrCodeSvg,
+  SonixCrystalLogo,
+  SparklesIcon,
+  VideoFilmIcon,
+  VinylDiscIcon,
+} from '../src/components/icons/MusicalNoteIcons';
 import { ModalShell } from '../src/components/layout/ModalShell';
 import {
   SonixButton,
@@ -82,7 +92,7 @@ export default function StoryMakerScreen() {
         `sonix-${transparentBg ? 'sticker' : 'story'}-${currentTrack.id}.png`
       );
       setExportStatus(
-        `Exported real Canvas PNG (${transparentBg ? 'Transparent Sticker 720×720' : 'Story Card 720×1280'}) stamped with Sonix • God-Mode + QR!`
+        `Exported Canvas PNG (${transparentBg ? 'Transparent Sticker 720x720' : 'Story Card 720x1280'}) stamped with Sonix • God-Mode + QR.`
       );
     } else {
       setExportStatus('Prepared Story PNG export bundle for native MediaStore.');
@@ -105,35 +115,38 @@ export default function StoryMakerScreen() {
     setRecordingClip(false);
     if (blobUrl) {
       triggerDownload(blobUrl, `sonix-reel-${currentTrack.id}.webm`);
-      setExportStatus('Exported real animated Reel clip (.webm) stamped with Sonix • God-Mode + QR!');
+      setExportStatus('Exported animated Reel clip (.webm) stamped with Sonix • God-Mode + QR.');
     } else {
       setExportStatus('MediaRecorder unavailable in this runtime — PNG Story export ready.');
     }
   };
 
+  const templates: Array<{ id: TemplateType; label: string; icon: (c: string) => React.ReactNode }> = [
+    { id: 'vinyl', label: 'Spinning Vinyl', icon: (c) => <VinylDiscIcon size={14} color={c} /> },
+    { id: 'cassette', label: 'Lo-Fi Cassette', icon: (c) => <CassetteIcon size={14} color={c} /> },
+    { id: 'crystal-card', label: 'Crystal Card', icon: (c) => <ImageFrameIcon size={14} color={c} /> },
+    { id: 'transparent-sticker', label: 'Transparent Sticker', icon: (c) => <SparklesIcon size={14} color={c} /> },
+  ];
+
   return (
     <ModalShell title="Story / Reel Studio" subtitle="Canvas PNG Sticker & MediaRecorder Reel Exporter">
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        {/* Template Selector */}
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.container}
+        showsVerticalScrollIndicator={false}
+      >
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hRow}>
-          {(
-            [
-              { id: 'vinyl', label: '💿 Spinning Vinyl' },
-              { id: 'cassette', label: '📼 Lo-Fi Cassette' },
-              { id: 'crystal-card', label: '💎 Crystal Card' },
-              { id: 'transparent-sticker', label: '✨ Transparent Sticker' },
-            ] as const
-          ).map((item) => (
+          {templates.map((item) => (
             <SonixPill
               key={item.id}
               label={item.label}
               active={template === item.id}
+              icon={item.icon(template === item.id ? palette.textOnPrimary : palette.primary)}
               onPress={() => setTemplate(item.id)}
             />
           ))}
         </ScrollView>
 
-        {/* Live Animated Preview Canvas Stage */}
         <SonixCard elevated style={styles.previewStage}>
           <View style={styles.centerPiece}>
             {template === 'cassette' ? (
@@ -190,7 +203,7 @@ export default function StoryMakerScreen() {
               >
                 <View style={[styles.vinylRing, { borderColor: 'rgba(255,255,255,0.18)' }]} />
                 <View style={[styles.vinylCenter, { backgroundColor: currentTrack.coverColors[0] }]}>
-                  <Text style={{ color: '#FFF', fontWeight: '900', fontSize: 18 }}>♪</Text>
+                  <MusicalNoteIcon size={22} color="#FFFFFF" />
                 </View>
               </Animated.View>
             )}
@@ -215,7 +228,6 @@ export default function StoryMakerScreen() {
             &ldquo;{activeLyric}&rdquo;
           </Text>
 
-          {/* Branded Footer Watermark: 3D Crystal Logo + Sonix • God-Mode + Download QR */}
           <View style={[styles.watermarkRow, { borderTopColor: palette.border }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
               <SonixCrystalLogo size={34} />
@@ -232,48 +244,54 @@ export default function StoryMakerScreen() {
           </View>
         </SonixCard>
 
-        {/* Choose Lyric Quote */}
-        <SonixCard>
-          <Text style={{ color: palette.text, fontWeight: '800', fontSize: 13, marginBottom: 8 }}>
-            Pick Synced Lyric Quote
-          </Text>
-          <View style={{ gap: 6 }}>
-            {currentTrack.lyrics.slice(0, 4).map((l, idx) => (
-              <SonixPill
-                key={idx}
-                label={l.original.slice(0, 52)}
-                active={selectedLineIdx === idx}
-                onPress={() => setSelectedLineIdx(idx)}
-              />
-            ))}
-          </View>
-        </SonixCard>
+        {currentTrack.lyrics.length > 0 && (
+          <SonixCard>
+            <Text style={{ color: palette.text, fontWeight: '800', fontSize: 13, marginBottom: 8 }}>
+              Pick Synced Lyric Quote
+            </Text>
+            <View style={{ gap: 6 }}>
+              {currentTrack.lyrics.slice(0, 4).map((l, idx) => (
+                <SonixPill
+                  key={idx}
+                  label={l.original.slice(0, 52)}
+                  active={selectedLineIdx === idx}
+                  onPress={() => setSelectedLineIdx(idx)}
+                />
+              ))}
+            </View>
+          </SonixCard>
+        )}
 
-        {/* Real Client-Side Export Buttons */}
         <View style={styles.exportRow}>
           <SonixButton
-            label="🖼 Export PNG Card"
+            label="Export PNG Card"
             active
+            icon={<ImageFrameIcon size={15} color={palette.textOnPrimary} />}
             onPress={() => handleExportPng(false)}
             style={{ flex: 1 }}
           />
           <SonixButton
-            label="✨ Transparent Sticker"
+            label="Transparent Sticker"
+            icon={<SparklesIcon size={15} color={palette.primary} />}
             onPress={() => handleExportPng(true)}
             style={{ flex: 1 }}
           />
         </View>
         <SonixButton
-          label={recordingClip ? '⏳ Recording WebM Reel...' : '🎬 Export Animated Reel (WebM)'}
+          label={recordingClip ? 'Recording WebM Reel...' : 'Export Animated Reel (WebM)'}
           active={recordingClip}
-          onPress={handleExportVideo}
+          icon={<VideoFilmIcon size={15} color={recordingClip ? palette.textOnPrimary : palette.primary} />}
+          onPress={() => void handleExportVideo()}
         />
 
         {exportStatus && (
           <SonixCard style={{ borderColor: palette.success }}>
-            <Text style={{ color: palette.success, fontWeight: '800', fontSize: 12.5 }}>
-              ✓ {exportStatus}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <CheckIcon size={15} color={palette.success} />
+              <Text style={{ color: palette.success, fontWeight: '800', fontSize: 12.5, flex: 1 }}>
+                {exportStatus}
+              </Text>
+            </View>
           </SonixCard>
         )}
       </ScrollView>

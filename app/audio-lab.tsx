@@ -20,7 +20,11 @@ export default function AudioLabScreen() {
 
   return (
     <ModalShell title="Audio Lab DSP" subtitle="Live 10-Band Biquad Web Audio + Android AudioEffect">
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.container}
+        showsVerticalScrollIndicator={false}
+      >
         <SonixCard elevated>
           <View style={styles.rowBetween}>
             <View>

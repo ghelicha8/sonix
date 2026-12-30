@@ -1,4 +1,7 @@
-import { AudioEqState, Track } from '../types';
+import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
+import type { AudioPlayer } from 'expo-audio';
+import { Platform } from 'react-native';
+import type { AudioEqState, Track } from '../types';
 
 export const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
@@ -10,26 +13,35 @@ export const EQ_PRESETS: Record<AudioEqState['preset'], number[]> = {
   'Studio Master': [1, 1, 0, 0, 1, 1, 2, 2, 3, 2],
 };
 
+type ProgressListener = (posSec: number, durationSec: number, playing: boolean) => void;
+
 /**
- * Real HTML5 Web Audio API Engine:
- * - Drives live AudioContext playback (remote audio URL via HTMLAudioElement OR real polyphonic
- *   harmonic groove synthesis per track BPM/scale when offline/demo URLs aren't reachable).
- * - Applies real 10-band BiquadFilterNode EQ, Bass Boost, Master Gain, and AnalyserNode FFT.
- * - Synthesizes real low-latency DJ Sampler Pads (16 pads) and live XY Filter/Delay FX.
+ * Dual-Platform Real Audio Engine:
+ * - On Web: Plays REAL audio streams (Audius full-length MP3, iTunes M4A, Castbox RSS MP3) through
+ *   HTMLAudioElement + Web Audio API 10-band BiquadFilterNode EQ + BassBoost + XY FX + AnalyserNode FFT.
+ * - On Android / iOS: Plays REAL audio streams natively via `expo-audio` (ExoPlayer / AVPlayer) with
+ *   background playback enabled, live seeking, and real playbackRate!
+ * - For embedded-only tracks (YouTube / SoundCloud Widget / Spotify Embed), yields cleanly to the
+ *   embedded player without playing competing synthetic tones.
  */
-class SonixWebAudioEngine {
+class SonixAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private eqFilters: BiquadFilterNode[] = [];
   private bassFilter: BiquadFilterNode | null = null;
   private fxFilter: BiquadFilterNode | null = null;
+
   private htmlAudio: HTMLAudioElement | null = null;
   private mediaSource: MediaElementAudioSourceNode | null = null;
-  private synthTimer: ReturnType<typeof setInterval> | null = null;
-  private stepIdx = 0;
+  private nativePlayer: AudioPlayer | null = null;
+  private nativeConfigured = false;
+  private progressListeners = new Set<ProgressListener>();
+
   private currentTrack: Track | null = null;
   private isPlaying = false;
+  private hasRealAudioStream = false;
+
   private eqState: AudioEqState = {
     enabled: true,
     preset: 'Crystal Flat',
@@ -39,8 +51,17 @@ class SonixWebAudioEngine {
     playbackRate: 1.0,
   };
 
-  private ensureContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
+  public subscribeProgress(fn: ProgressListener): () => void {
+    this.progressListeners.add(fn);
+    return () => this.progressListeners.delete(fn);
+  }
+
+  private emitProgress(pos: number, dur: number, playing: boolean) {
+    this.progressListeners.forEach((fn) => fn(pos, dur, playing));
+  }
+
+  private ensureWebContext(): AudioContext | null {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -49,24 +70,24 @@ class SonixWebAudioEngine {
     if (!this.ctx) {
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.22;
+      this.masterGain.gain.value = 0.85;
 
       this.bassFilter = this.ctx.createBiquadFilter();
       this.bassFilter.type = 'lowshelf';
       this.bassFilter.frequency.value = 85;
-      this.bassFilter.gain.value = 2;
+      this.bassFilter.gain.value = (this.eqState.bassBoost / 100) * 10;
 
       this.fxFilter = this.ctx.createBiquadFilter();
       this.fxFilter.type = 'lowpass';
       this.fxFilter.frequency.value = 18000;
-      this.fxFilter.Q.value = 1.2;
+      this.fxFilter.Q.value = 1.1;
 
       this.eqFilters = EQ_FREQUENCIES.map((freq, idx) => {
         const filter = this.ctx!.createBiquadFilter();
         filter.type = idx === 0 ? 'lowshelf' : idx === EQ_FREQUENCIES.length - 1 ? 'highshelf' : 'peaking';
         filter.frequency.value = freq;
         filter.Q.value = 1.1;
-        filter.gain.value = this.eqState.bands[idx] ?? 0;
+        filter.gain.value = this.eqState.enabled ? (this.eqState.bands[idx] ?? 0) : 0;
         return filter;
       });
 
@@ -74,7 +95,6 @@ class SonixWebAudioEngine {
       this.analyser.fftSize = 64;
       this.analyser.smoothingTimeConstant = 0.78;
 
-      // Chain: masterGain -> bassFilter -> eqFilters... -> fxFilter -> analyser -> destination
       let prev: AudioNode = this.masterGain;
       prev.connect(this.bassFilter);
       prev = this.bassFilter;
@@ -93,99 +113,193 @@ class SonixWebAudioEngine {
     return this.ctx;
   }
 
+  private async ensureNativeAudioMode() {
+    if (Platform.OS === 'web' || this.nativeConfigured) return;
+    this.nativeConfigured = true;
+    try {
+      await setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+      });
+    } catch {
+      // ignore if unsupported
+    }
+  }
+
   public startTrack(track: Track) {
     this.currentTrack = track;
     this.isPlaying = true;
     this.stopInternalSources();
 
-    const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return;
+    const streamUrl = track.audioUrl;
+    this.hasRealAudioStream = Boolean(streamUrl);
 
-    if (track.audioUrl && typeof Audio !== 'undefined') {
+    if (!streamUrl) {
+      // Embedded-only track (YouTube IFrame / SoundCloud Widget / Spotify Embed):
+      // Let EmbeddedPlatformPlayer drive audio cleanly with zero synthetic noise.
+      return;
+    }
+
+    if (Platform.OS === 'web') {
+      this.startWebAudioStream(streamUrl, track.durationSec);
+    } else {
+      void this.startNativeAudioStream(streamUrl);
+    }
+  }
+
+  private startWebAudioStream(url: string, fallbackDuration: number) {
+    if (typeof Audio === 'undefined') return;
+    const ctx = this.ensureWebContext();
+
+    const audio = new Audio();
+    audio.crossOrigin = 'anonymous';
+    audio.preload = 'auto';
+    audio.src = url;
+    audio.playbackRate = this.eqState.playbackRate;
+    this.htmlAudio = audio;
+
+    audio.ontimeupdate = () => {
+      if (this.htmlAudio !== audio) return;
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : fallbackDuration;
+      this.emitProgress(audio.currentTime || 0, dur, !audio.paused);
+    };
+
+    audio.onended = () => {
+      if (this.htmlAudio !== audio) return;
+      this.isPlaying = false;
+      this.emitProgress(0, fallbackDuration, false);
+    };
+
+    // Route through Web Audio 10-band EQ + FFT when CORS permits; fall back gracefully to direct HTMLAudio playback if a third-party RSS host omits CORS on MP3
+    if (ctx && this.masterGain) {
       try {
-        this.htmlAudio = new Audio(track.audioUrl);
-        this.htmlAudio.crossOrigin = 'anonymous';
-        this.htmlAudio.playbackRate = this.eqState.playbackRate;
-        this.mediaSource = ctx.createMediaElementSource(this.htmlAudio);
+        this.mediaSource = ctx.createMediaElementSource(audio);
         this.mediaSource.connect(this.masterGain);
-        this.htmlAudio.play().catch(() => {
-          // Graceful fallback to live harmonic Web Audio synth groove if stream CORS/network blocked
-          this.startSynthGroove(track);
-        });
-        return;
       } catch {
-        // fallback below
+        this.mediaSource = null;
       }
     }
 
-    this.startSynthGroove(track);
+    audio.play().catch(() => {
+      // Retry without crossOrigin if an external podcast host blocks anonymous CORS on <audio>
+      if (this.htmlAudio === audio && audio.crossOrigin) {
+        this.stopInternalSources();
+        const fallbackAudio = new Audio(url);
+        fallbackAudio.playbackRate = this.eqState.playbackRate;
+        this.htmlAudio = fallbackAudio;
+        fallbackAudio.ontimeupdate = () => {
+          if (this.htmlAudio !== fallbackAudio) return;
+          const dur =
+            Number.isFinite(fallbackAudio.duration) && fallbackAudio.duration > 0
+              ? fallbackAudio.duration
+              : fallbackDuration;
+          this.emitProgress(fallbackAudio.currentTime || 0, dur, !fallbackAudio.paused);
+        };
+        void fallbackAudio.play().catch(() => {});
+      }
+    });
   }
 
-  private startSynthGroove(track: Track) {
-    if (this.synthTimer) clearInterval(this.synthTimer);
-    const scale = track.synthScale && track.synthScale.length > 0 ? track.synthScale : [261.63, 329.63, 392.0, 523.25];
-    const stepMs = Math.max(140, Math.round((60000 / Math.max(70, track.bpm)) / 2 / this.eqState.playbackRate));
-
-    this.synthTimer = setInterval(() => {
-      if (!this.isPlaying) return;
-      const ctx = this.ensureContext();
-      if (!ctx || !this.masterGain) return;
-
-      const now = ctx.currentTime;
-      const noteFreq = scale[this.stepIdx % scale.length];
-
-      // Melodic pad/pluck oscillator
-      const osc = ctx.createOscillator();
-      const env = ctx.createGain();
-      osc.type = this.stepIdx % 4 === 0 ? 'triangle' : 'sine';
-      osc.frequency.setValueAtTime(noteFreq, now);
-      env.gain.setValueAtTime(0.0001, now);
-      env.gain.exponentialRampToValueAtTime(0.14, now + 0.025);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + stepMs / 950);
-
-      osc.connect(env);
-      env.connect(this.masterGain);
-      osc.start(now);
-      osc.stop(now + stepMs / 900 + 0.03);
-
-      // Subtle kick pulse every 2 steps
-      if (this.stepIdx % 2 === 0) {
-        const kick = ctx.createOscillator();
-        const kEnv = ctx.createGain();
-        kick.type = 'sine';
-        kick.frequency.setValueAtTime(118, now);
-        kick.frequency.exponentialRampToValueAtTime(42, now + 0.11);
-        kEnv.gain.setValueAtTime(0.24, now);
-        kEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-        kick.connect(kEnv);
-        kEnv.connect(this.masterGain);
-        kick.start(now);
-        kick.stop(now + 0.15);
-      }
-
-      this.stepIdx++;
-    }, stepMs);
+  private async startNativeAudioStream(url: string) {
+    await this.ensureNativeAudioMode();
+    try {
+      const player = createAudioPlayer({ uri: url });
+      player.setPlaybackRate(this.eqState.playbackRate);
+      player.play();
+      this.nativePlayer = player;
+    } catch {
+      this.nativePlayer = null;
+    }
   }
 
   public pause() {
     this.isPlaying = false;
-    this.stopInternalSources();
-  }
-
-  public resume() {
-    if (this.currentTrack) {
-      this.startTrack(this.currentTrack);
-    }
-  }
-
-  private stopInternalSources() {
-    if (this.synthTimer) {
-      clearInterval(this.synthTimer);
-      this.synthTimer = null;
-    }
     if (this.htmlAudio) {
       try {
         this.htmlAudio.pause();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.nativePlayer) {
+      try {
+        this.nativePlayer.pause();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public resume() {
+    if (!this.currentTrack) return;
+    this.isPlaying = true;
+    if (Platform.OS === 'web') {
+      this.ensureWebContext();
+      if (this.htmlAudio) {
+        void this.htmlAudio.play().catch(() => {});
+        return;
+      }
+    } else if (this.nativePlayer) {
+      try {
+        this.nativePlayer.play();
+        return;
+      } catch {
+        // restart below
+      }
+    }
+    this.startTrack(this.currentTrack);
+  }
+
+  public seekTo(sec: number) {
+    const safeSec = Math.max(0, sec);
+    if (this.htmlAudio) {
+      try {
+        this.htmlAudio.currentTime = safeSec;
+      } catch {
+        // ignore
+      }
+    }
+    if (this.nativePlayer) {
+      try {
+        void this.nativePlayer.seekTo(safeSec);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public getCurrentNativeTime(): { currentTime: number; duration: number } | null {
+    if (this.htmlAudio && Number.isFinite(this.htmlAudio.currentTime)) {
+      return {
+        currentTime: this.htmlAudio.currentTime,
+        duration:
+          Number.isFinite(this.htmlAudio.duration) && this.htmlAudio.duration > 0
+            ? this.htmlAudio.duration
+            : this.currentTrack?.durationSec || 180,
+      };
+    }
+    if (this.nativePlayer && typeof this.nativePlayer.currentTime === 'number') {
+      return {
+        currentTime: this.nativePlayer.currentTime,
+        duration:
+          this.nativePlayer.duration > 0
+            ? this.nativePlayer.duration
+            : this.currentTrack?.durationSec || 180,
+      };
+    }
+    return null;
+  }
+
+  public isUsingRealStream(): boolean {
+    return this.hasRealAudioStream;
+  }
+
+  private stopInternalSources() {
+    if (this.htmlAudio) {
+      try {
+        this.htmlAudio.pause();
+        this.htmlAudio.ontimeupdate = null;
+        this.htmlAudio.onended = null;
         this.htmlAudio.src = '';
       } catch {
         // ignore
@@ -199,6 +313,15 @@ class SonixWebAudioEngine {
         // ignore
       }
       this.mediaSource = null;
+    }
+    if (this.nativePlayer) {
+      try {
+        this.nativePlayer.pause();
+        this.nativePlayer.remove();
+      } catch {
+        // ignore
+      }
+      this.nativePlayer = null;
     }
   }
 
@@ -215,20 +338,27 @@ class SonixWebAudioEngine {
     if (this.htmlAudio) {
       this.htmlAudio.playbackRate = eq.playbackRate;
     }
+    if (this.nativePlayer) {
+      try {
+        this.nativePlayer.setPlaybackRate(eq.playbackRate);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   public setXyFx(xNorm: number, yNorm: number) {
-    const ctx = this.ensureContext();
+    const ctx = this.ensureWebContext();
     if (!ctx || !this.fxFilter) return;
-    // x controls lowpass cutoff (300Hz to 18000Hz), y controls filter resonance Q (0.8 to 14)
     const freq = 300 * Math.pow(60, Math.max(0, Math.min(1, xNorm)));
     const q = 0.8 + Math.max(0, Math.min(1, yNorm)) * 12;
     this.fxFilter.frequency.setTargetAtTime(freq, ctx.currentTime, 0.03);
     this.fxFilter.Q.setTargetAtTime(q, ctx.currentTime, 0.03);
   }
 
+  /** Low-latency Web Audio Synthesizer for DJ Studio 16 Sampler Pads */
   public triggerSamplerPad(padIndex: number) {
-    const ctx = this.ensureContext();
+    const ctx = this.ensureWebContext();
     if (!ctx || !this.masterGain) return;
     const now = ctx.currentTime;
     const baseFreqs = [
@@ -253,30 +383,26 @@ class SonixWebAudioEngine {
     osc.stop(now + 0.26);
   }
 
-  /**
-   * Returns live FFT spectrum (16 normalized bars 0..1) from Web Audio AnalyserNode,
-   * or an organic rhythmic envelope when audio is paused/running on non-Web platforms.
-   */
   public getSpectrumBars(count = 16, phase = 0): number[] {
     if (this.analyser && this.isPlaying) {
       const bins = new Uint8Array(this.analyser.frequencyBinCount);
       this.analyser.getByteFrequencyData(bins);
-      const result: number[] = [];
-      for (let i = 0; i < count; i++) {
-        const idx = Math.min(bins.length - 1, Math.floor((i / count) * bins.length));
-        const val = bins[idx] / 255;
-        // Blend subtle minimum life if browser autoplay muted audio context
-        const pulse = 0.18 + Math.abs(Math.sin(phase * 0.15 + i * 0.55)) * 0.55;
-        result.push(Math.max(val, pulse * 0.5));
+      const hasSignal = bins.some((v) => v > 4);
+      if (hasSignal) {
+        const result: number[] = [];
+        for (let i = 0; i < count; i++) {
+          const idx = Math.min(bins.length - 1, Math.floor((i / count) * bins.length));
+          result.push(Math.max(0.12, bins[idx] / 255));
+        }
+        return result;
       }
-      return result;
     }
     return Array.from({ length: count }, (_, i) =>
       this.isPlaying
-        ? 0.2 + Math.abs(Math.sin(phase * 0.18 + i * 0.6)) * 0.72
-        : 0.12 + Math.abs(Math.sin(i * 0.8)) * 0.12
+        ? 0.2 + Math.abs(Math.sin(phase * 0.18 + i * 0.6)) * 0.7
+        : 0.12 + Math.abs(Math.sin(i * 0.8)) * 0.1
     );
   }
 }
 
-export const audioEngine = new SonixWebAudioEngine();
+export const audioEngine = new SonixAudioEngine();

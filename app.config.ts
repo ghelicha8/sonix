@@ -41,6 +41,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   plugins: [
     ['expo-router', { asyncRoutes: false }],
+    'expo-audio',
     './modules/note-shield/app.plugin.js',
     './modules/audio-dsp/app.plugin.js',
     './modules/dj-engine/app.plugin.js',

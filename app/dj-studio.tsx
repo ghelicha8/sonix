@@ -1,5 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  BoltIcon,
+  PadGridIcon,
+  RecordDotIcon,
+  SparklesIcon,
+  StarIcon,
+} from '../src/components/icons/MusicalNoteIcons';
 import { ModalShell } from '../src/components/layout/ModalShell';
 import { AnimatedPressable } from '../src/components/ui/AnimatedPressable';
 import {
@@ -36,7 +43,6 @@ export default function DjStudioScreen() {
   const spinB = useRef(new Animated.Value(0)).current;
   const guidePulse = useRef(new Animated.Value(0)).current;
 
-  // Continuous vinyl jog wheel spin
   useEffect(() => {
     if (!deckAPlaying || settings.batterySaverMode) return;
     spinA.setValue(0);
@@ -67,7 +73,6 @@ export default function DjStudioScreen() {
     return () => loop.stop();
   }, [deckBPlaying, settings.batterySaverMode, spinB]);
 
-  // Scrolling waveform & DJ Academy pulsing guide rings
   useEffect(() => {
     const id = setInterval(() => {
       if (deckAPlaying || deckBPlaying) setWaveOffset((prev) => (prev + 1) % 32);
@@ -108,29 +113,34 @@ export default function DjStudioScreen() {
       title="Sonix DJ Studio"
       subtitle={`${formFactor.djDeckCount}-Deck Mode • ${bpm} BPM Sync • AAudio Ready`}
     >
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        {/* Top Controls: BPM Sync, DJ Academy Guide, Record Set */}
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.container}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.topActions}>
           <SonixButton
-            label={`🎓 DJ Academy: ${academyMode ? 'ON' : 'OFF'}`}
+            label={`DJ Academy: ${academyMode ? 'ON' : 'OFF'}`}
             active={academyMode}
             compact
+            icon={<StarIcon size={14} color={academyMode ? palette.textOnPrimary : palette.primary} />}
             onPress={() => setAcademyMode((v) => !v)}
           />
           <SonixButton
-            label={`⚡ SYNC ${bpm} BPM`}
+            label={`SYNC ${bpm} BPM`}
             compact
+            icon={<BoltIcon size={14} color={palette.primary} />}
             onPress={() => setBpm((prev) => (prev === 124 ? 128 : 124))}
           />
           <SonixButton
-            label={recordingMix ? '⏺ Recording...' : '⏺ Record Mix'}
+            label={recordingMix ? 'Recording...' : 'Record Mix'}
             active={recordingMix}
             compact
+            icon={<RecordDotIcon size={14} color={recordingMix ? palette.textOnPrimary : palette.danger} />}
             onPress={() => setRecordingMix((r) => !r)}
           />
         </View>
 
-        {/* Scrolling Dual Color Waveforms */}
         <SonixCard>
           <Text style={{ color: palette.primary, fontWeight: '800', fontSize: 11, marginBottom: 6 }}>
             LIVE DUAL SCROLLING WAVEFORMS (DECK A • DECK B)
@@ -149,7 +159,6 @@ export default function DjStudioScreen() {
           </View>
         </SonixCard>
 
-        {/* Spinning Interactive Vinyl Jog Wheels */}
         <View style={styles.decksRow}>
           <SonixCard elevated style={styles.deckCard}>
             <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 11 }}>DECK A</Text>
@@ -238,10 +247,9 @@ export default function DjStudioScreen() {
           </SonixCard>
         </View>
 
-        {/* Crossfader */}
         <SonixCard>
           <SonixSlider
-            label="Master Crossfader (Deck A ⟷ Deck B)"
+            label="Master Crossfader (Deck A <-> Deck B)"
             value={crossfader}
             min={0}
             max={100}
@@ -250,12 +258,14 @@ export default function DjStudioScreen() {
           />
         </SonixCard>
 
-        {/* Live XY FX Filter Pad */}
         <SonixCard>
           <View style={styles.rowBetween}>
-            <Text style={{ color: palette.text, fontWeight: '900', fontSize: 13.5 }}>
-              ✨ XY Filter & Resonance FX Pad
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <SparklesIcon size={15} color={palette.primary} />
+              <Text style={{ color: palette.text, fontWeight: '900', fontSize: 13.5 }}>
+                XY Filter & Resonance FX Pad
+              </Text>
+            </View>
             <Text style={{ color: palette.primary, fontSize: 11, fontWeight: '800' }}>
               X:{Math.round(xyPos.x * 100)}% • Y:{Math.round(xyPos.y * 100)}%
             </Text>
@@ -286,11 +296,13 @@ export default function DjStudioScreen() {
           </View>
         </SonixCard>
 
-        {/* 16 Interactive Sampler Pads with Glowing Ripples & DJ Academy Guide Rings */}
         <SonixCard>
-          <Text style={{ color: palette.text, fontWeight: '900', fontSize: 13.5, marginBottom: 10 }}>
-            🎹 16 Live Sampler Pads {academyMode ? '• Pulsing Academy Cues' : ''}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+            <PadGridIcon size={15} color={palette.primary} />
+            <Text style={{ color: palette.text, fontWeight: '900', fontSize: 13.5 }}>
+              16 Live Sampler Pads {academyMode ? '• Pulsing Academy Cues' : ''}
+            </Text>
+          </View>
           <View style={styles.padGrid}>
             {PAD_LABELS.map((label, idx) => {
               const isHit = activePad === idx;

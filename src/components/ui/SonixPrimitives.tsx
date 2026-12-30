@@ -2,6 +2,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
+  Image,
   Platform,
   StyleProp,
   StyleSheet,
@@ -14,8 +15,12 @@ import Svg, { Path } from 'react-native-svg';
 import { useSonixStore } from '../../state/SonixStore';
 import { useSonixTheme } from '../../theme/ThemeContext';
 import { applyWebStyle, getSurfaceTokens } from '../../theme/uiStyles';
-import { Track } from '../../types';
-import { MusicalNoteHeartIcon } from '../icons/MusicalNoteIcons';
+import type { Track } from '../../types';
+import {
+  MusicalNoteHeartIcon,
+  MusicalNoteIcon,
+  PodcastMicIcon,
+} from '../icons/MusicalNoteIcons';
 import { AnimatedPressable } from './AnimatedPressable';
 
 /**
@@ -82,12 +87,7 @@ export function SonixCard({
 
   if (onPress) {
     return (
-      <AnimatedPressable
-        onPress={onPress}
-        style={combined}
-        pressedWebExtra={tokens.pressedWebExtra}
-        haptic
-      >
+      <AnimatedPressable onPress={onPress} style={combined} haptic>
         {innerContent}
       </AnimatedPressable>
     );
@@ -97,7 +97,7 @@ export function SonixCard({
 }
 
 /**
- * SonixButton — Tactile spring button adapting to all 8 UI Design Systems.
+ * SonixButton — Tactile single-tap spring button adapting to all 8 UI Design Systems.
  */
 export function SonixButton({
   label,
@@ -107,14 +107,16 @@ export function SonixButton({
   icon,
   style,
   textStyle,
+  stopPropagation = true,
 }: {
-  label: string;
+  label?: string;
   onPress: () => void;
   active?: boolean;
   compact?: boolean;
   icon?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
+  stopPropagation?: boolean;
 }) {
   const { palette, uiStyle, formFactor, morphTransitionCss } = useSonixTheme();
   const tokens = getSurfaceTokens(uiStyle, palette, {
@@ -126,7 +128,7 @@ export function SonixButton({
     <AnimatedPressable
       onPress={onPress}
       haptic
-      pressedWebExtra={tokens.pressedWebExtra}
+      stopPropagation={stopPropagation}
       style={[
         styles.buttonBase,
         compact && styles.buttonCompact,
@@ -138,23 +140,25 @@ export function SonixButton({
       ]}
     >
       {icon}
-      <Text
-        style={[
-          styles.buttonLabel,
-          compact && { fontSize: 12 },
-          { color: active ? palette.textOnPrimary : palette.text },
-          textStyle,
-        ]}
-        numberOfLines={1}
-      >
-        {label}
-      </Text>
+      {label ? (
+        <Text
+          style={[
+            styles.buttonLabel,
+            compact && { fontSize: 12 },
+            { color: active ? palette.textOnPrimary : palette.text },
+            textStyle,
+          ]}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+      ) : null}
     </AnimatedPressable>
   );
 }
 
 /**
- * SonixPill — Filter / Tag / Launch pill with smooth color-morph animation.
+ * SonixPill — Filter / Tag / Launch pill with smooth color-morph animation and graphical SVG icon slot.
  */
 export function SonixPill({
   label,
@@ -179,7 +183,7 @@ export function SonixPill({
     <AnimatedPressable
       onPress={onPress}
       haptic
-      pressedWebExtra={tokens.pressedWebExtra}
+      stopPropagation
       style={[
         styles.pillBase,
         applyWebStyle(tokens.container, {
@@ -242,6 +246,7 @@ export function SonixToggle({
     <AnimatedPressable
       onPress={() => onValueChange(!value)}
       haptic
+      stopPropagation
       style={[
         styles.toggleTrack,
         Platform.OS === 'web' ? (morphTransitionCss as unknown as ViewStyle) : null,
@@ -274,7 +279,7 @@ export function SonixToggle({
 }
 
 /**
- * SonixSlider — Interactive tap-and-step slider styled for all 8 UI Systems (including Hardware knobs).
+ * SonixSlider — Interactive tap-and-drag slider styled for all 8 UI Systems.
  */
 export function SonixSlider({
   value,
@@ -349,8 +354,7 @@ export function SonixSlider({
 
 /**
  * Signature Musical Note Heart Button:
- * Triggers a double-beat heartbeat pulse, smooth neon-pink color morph, and a burst of
- * tiny glowing musical-note particles rising and fading out!
+ * Double-beat heartbeat pulse + rising glowing vector SVG musical-note particles!
  */
 export function HeartBeatButton({
   liked,
@@ -409,24 +413,21 @@ export function HeartBeatButton({
   };
 
   const particles = [
-    { dx: -18, dy: -28, char: '♪' },
-    { dx: 16, dy: -32, char: '♫' },
-    { dx: -6, dy: -38, char: '♩' },
-    { dx: 22, dy: -20, char: '♪' },
+    { dx: -18, dy: -28 },
+    { dx: 16, dy: -32 },
+    { dx: -6, dy: -38 },
+    { dx: 22, dy: -20 },
   ];
 
   return (
     <View style={{ position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
       {bursting &&
         particles.map((p, idx) => (
-          <Animated.Text
+          <Animated.View
             key={idx}
             pointerEvents="none"
             style={{
               position: 'absolute',
-              fontSize: 13,
-              fontWeight: '800',
-              color: idx % 2 === 0 ? '#FF2A85' : palette.primary,
               opacity: particleProgress.interpolate({
                 inputRange: [0, 0.2, 1],
                 outputRange: [0, 1, 0],
@@ -447,17 +448,17 @@ export function HeartBeatButton({
                 {
                   scale: particleProgress.interpolate({
                     inputRange: [0, 0.5, 1],
-                    outputRange: [0.5, 1.2, 0.7],
+                    outputRange: [0.5, 1.15, 0.7],
                   }),
                 },
               ],
             }}
           >
-            {p.char}
-          </Animated.Text>
+            <MusicalNoteIcon size={12} color={idx % 2 === 0 ? '#FF2A85' : palette.primary} />
+          </Animated.View>
         ))}
 
-      <AnimatedPressable onPress={handleTap} haptic style={{ padding: 6 }}>
+      <AnimatedPressable onPress={handleTap} haptic stopPropagation style={{ padding: 6 }}>
         <Animated.View style={{ transform: [{ scale: beatScale }] }}>
           <MusicalNoteHeartIcon
             size={size}
@@ -472,7 +473,9 @@ export function HeartBeatButton({
 }
 
 /**
- * Rich prismatic album cover artwork block with crystal facet overlay.
+ * Real Album Cover Art renderer:
+ * Displays high-resolution album cover images from Spotify/iTunes/YouTube/SoundCloud/Castbox
+ * with an automatic faceted crystal gradient + vector icon fallback when offline.
  */
 export function TrackCoverArt({
   track,
@@ -483,6 +486,34 @@ export function TrackCoverArt({
   size?: number;
   radius?: number;
 }) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [track.coverImage]);
+
+  if (track.coverImage && !imgFailed) {
+    return (
+      <View
+        style={{
+          width: size,
+          height: size,
+          borderRadius: radius,
+          overflow: 'hidden',
+          borderWidth: 1,
+          borderColor: 'rgba(255,255,255,0.28)',
+          backgroundColor: track.coverColors[0],
+        }}
+      >
+        <Image
+          source={{ uri: track.coverImage }}
+          style={{ width: size, height: size, resizeMode: 'cover' }}
+          onError={() => setImgFailed(true)}
+        />
+      </View>
+    );
+  }
+
   return (
     <LinearGradient
       colors={track.coverColors}
@@ -510,17 +541,11 @@ export function TrackCoverArt({
           transform: [{ translateX: size * 0.25 }, { translateY: -size * 0.25 }],
         }}
       />
-      <Text
-        style={{
-          color: '#FFFFFF',
-          fontWeight: '900',
-          fontSize: Math.max(12, size * 0.32),
-          textShadowColor: 'rgba(0,0,0,0.45)',
-          textShadowRadius: 6,
-        }}
-      >
-        {track.isPodcast ? '🎙' : '♪'}
-      </Text>
+      {track.isPodcast ? (
+        <PodcastMicIcon size={Math.max(18, Math.round(size * 0.42))} color="#FFFFFF" />
+      ) : (
+        <MusicalNoteIcon size={Math.max(18, Math.round(size * 0.42))} color="#FFFFFF" />
+      )}
     </LinearGradient>
   );
 }
@@ -561,12 +586,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 15,
-    paddingVertical: 11,
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
   buttonCompact: {
-    paddingHorizontal: 11,
+    paddingHorizontal: 10,
     paddingVertical: 7,
   },
   buttonLabel: {

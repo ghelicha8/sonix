@@ -3,11 +3,14 @@ package com.sonix.noteshield
 import android.content.Intent
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.MessageDigest
 
 /**
  * Native Android Kotlin bridge for Sonix Note Shield.
- * Ready to bind sing-box / Xray-core tun2socks engine over VpnService with SHA-256 node deduplication.
+ * Supports real TCP socket latency measurement (ms), SHA-256 node deduplication,
+ * and VpnService TUN establishment ready for sing-box / Xray-core.
  */
 class NoteShieldVpnService : VpnService() {
     private var tunInterface: ParcelFileDescriptor? = null
@@ -52,6 +55,16 @@ class NoteShieldVpnService : VpnService() {
         fun sha256(input: String): String {
             val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
             return bytes.joinToString("") { "%02x".format(it) }
+        }
+
+        fun measureTcpPingMs(host: String, port: Int, timeoutMs: Int = 2500): Int {
+            val start = System.currentTimeMillis()
+            return runCatching {
+                Socket().use { sock ->
+                    sock.connect(InetSocketAddress(host, port), timeoutMs)
+                }
+                (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
+            }.getOrDefault(-1)
         }
     }
 }

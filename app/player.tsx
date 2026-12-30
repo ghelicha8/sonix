@@ -8,8 +8,18 @@ import {
   Text,
   View,
 } from 'react-native';
-import { PlayPauseIcon, SkipIcon } from '../src/components/icons/MusicalNoteIcons';
+import {
+  DjTurntableIcon,
+  MusicalNoteIcon,
+  PlatformIcon,
+  PlayPauseIcon,
+  SkipIcon,
+  SlidersDspIcon,
+  SparklesIcon,
+  VideoFilmIcon,
+} from '../src/components/icons/MusicalNoteIcons';
 import { ModalShell } from '../src/components/layout/ModalShell';
+import { EmbeddedPlatformPlayer } from '../src/components/player/EmbeddedPlatformPlayer';
 import { AnimatedPressable } from '../src/components/ui/AnimatedPressable';
 import {
   HeartBeatButton,
@@ -18,7 +28,6 @@ import {
   TrackCoverArt,
 } from '../src/components/ui/SonixPrimitives';
 import { audioEngine } from '../src/services/audioEngine';
-import { buildYouTubeEmbedUrl } from '../src/services/platformAdapters';
 import { useSonixStore } from '../src/state/SonixStore';
 import { useSonixTheme } from '../src/theme/ThemeContext';
 
@@ -38,13 +47,22 @@ export default function PlayerScreen() {
   } = useSonixStore();
   const { palette, formFactor } = useSonixTheme();
 
-  const [mode, setMode] = useState<'audio' | 'video'>('audio');
+  const hasEmbed = Boolean(
+    currentTrack.embedUrl || currentTrack.youtubeId || currentTrack.soundcloudUrl || currentTrack.spotifyId
+  );
+  const [mode, setMode] = useState<'audio' | 'video'>(hasEmbed && !currentTrack.audioUrl ? 'video' : 'audio');
   const [pipActive, setPipActive] = useState(false);
   const [bars, setBars] = useState<number[]>(Array(28).fill(0.35));
 
-  const pillSlide = useRef(new Animated.Value(0)).current;
+  const pillSlide = useRef(new Animated.Value(mode === 'audio' ? 0 : 1)).current;
   const haloAnim = useRef(new Animated.Value(0)).current;
   const phaseRef = useRef(0);
+
+  useEffect(() => {
+    if (hasEmbed && !currentTrack.audioUrl) {
+      setMode('video');
+    }
+  }, [currentTrack.id, hasEmbed, currentTrack.audioUrl]);
 
   useEffect(() => {
     Animated.spring(pillSlide, {
@@ -84,10 +102,14 @@ export default function PlayerScreen() {
   return (
     <ModalShell
       title="Now Playing"
-      subtitle={`${currentTrack.platform.toUpperCase()} • ${currentTrack.bpm} BPM • ${formFactor.targetFps}fps`}
+      subtitle={`${currentTrack.platform.toUpperCase()} • ${currentTrack.audioUrl ? 'DIRECT AUDIO' : 'EMBED PLAYER'} • ${formFactor.targetFps}fps`}
     >
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        {/* Smooth Sliding Audio | Video Pill */}
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.container}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Sliding Audio | Video / Embed Pill */}
         <View style={[styles.modePillWrap, { backgroundColor: palette.surfaceElevated, borderColor: palette.border }]}>
           <Animated.View
             style={[
@@ -98,7 +120,7 @@ export default function PlayerScreen() {
                   {
                     translateX: pillSlide.interpolate({
                       inputRange: [0, 1],
-                      outputRange: [0, 112],
+                      outputRange: [0, 118],
                     }),
                   },
                 ],
@@ -106,30 +128,25 @@ export default function PlayerScreen() {
             ]}
           />
           <AnimatedPressable onPress={() => setMode('audio')} style={styles.modeTab}>
+            <MusicalNoteIcon size={14} color={mode === 'audio' ? palette.textOnPrimary : palette.text} />
             <Text style={{ color: mode === 'audio' ? palette.textOnPrimary : palette.text, fontWeight: '900', fontSize: 12.5 }}>
-              ♪ Audio
+              Audio
             </Text>
           </AnimatedPressable>
           <AnimatedPressable onPress={() => setMode('video')} style={styles.modeTab}>
+            <VideoFilmIcon size={14} color={mode === 'video' ? palette.textOnPrimary : palette.text} />
             <Text style={{ color: mode === 'video' ? palette.textOnPrimary : palette.text, fontWeight: '900', fontSize: 12.5 }}>
-              🎬 Video
+              Video / Live
             </Text>
           </AnimatedPressable>
         </View>
 
-        {/* Centerpiece: Cover Art Halo OR Live YouTube Video Embed */}
-        {mode === 'video' && currentTrack.youtubeId && Platform.OS === 'web' ? (
+        {/* Centerpiece: Real YouTube / SoundCloud / Spotify Embedded Player OR High-Res Cover Art */}
+        {mode === 'video' && hasEmbed ? (
           <SonixCard elevated style={{ padding: 8 }}>
-            <View style={{ width: '100%', height: 220, borderRadius: 16, overflow: 'hidden' }}>
-              <iframe
-                src={buildYouTubeEmbedUrl(currentTrack.youtubeId, isPlaying)}
-                style={{ width: '100%', height: '100%', border: 'none' }}
-                allow="autoplay; encrypted-media; picture-in-picture"
-                title={currentTrack.title}
-              />
-            </View>
-            <View style={[styles.rowBetween, { marginTop: 8 }]}>
-              <Text style={{ color: palette.textMuted, fontSize: 11.5 }}>
+            <EmbeddedPlatformPlayer track={currentTrack} autoplay={isPlaying} height={230} />
+            <View style={[styles.rowBetween, { marginTop: 10, gap: 8 }]}>
+              <Text style={{ color: palette.textMuted, fontSize: 11.5, flex: 1 }} numberOfLines={1}>
                 Mode: {settings.videoPlaybackMode} ({settings.pipDataSaverQuality})
               </Text>
               <SonixButton
@@ -152,7 +169,7 @@ export default function PlayerScreen() {
                     {
                       scale: haloAnim.interpolate({
                         inputRange: [0, 1],
-                        outputRange: [1, 1.07],
+                        outputRange: [1, 1.05],
                       }),
                     },
                   ],
@@ -164,15 +181,18 @@ export default function PlayerScreen() {
           </View>
         )}
 
-        {/* Track Title, Artist & Signature Heart Particle Button */}
+        {/* Track Title, Platform Badge & Musical Note Heart */}
         <View style={styles.titleRow}>
           <View style={{ flex: 1 }}>
-            <Text style={{ color: palette.text, fontSize: 21, fontWeight: '900' }} numberOfLines={1}>
+            <Text style={{ color: palette.text, fontSize: 20, fontWeight: '900' }} numberOfLines={2}>
               {currentTrack.title}
             </Text>
-            <Text style={{ color: palette.primary, fontSize: 14, fontWeight: '700', marginTop: 2 }}>
-              {currentTrack.artistName} • {currentTrack.album}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+              <PlatformIcon platform={currentTrack.platform} size={15} />
+              <Text style={{ color: palette.primary, fontSize: 13.5, fontWeight: '700' }} numberOfLines={1}>
+                {currentTrack.artistName} • {currentTrack.album}
+              </Text>
+            </View>
           </View>
           <HeartBeatButton
             liked={isLiked}
@@ -181,7 +201,7 @@ export default function PlayerScreen() {
           />
         </View>
 
-        {/* Dancing Waveform Seek Bar */}
+        {/* Live Waveform Seek Bar */}
         <SonixCard>
           <View style={styles.waveformRow}>
             {bars.map((val, idx) => {
@@ -211,7 +231,7 @@ export default function PlayerScreen() {
           </View>
         </SonixCard>
 
-        {/* Primary Transport Controls */}
+        {/* Transport Controls */}
         <View style={styles.transportRow}>
           <SonixButton label="-5s" compact onPress={() => seekTo(positionSec - 5)} />
           <AnimatedPressable onPress={prevTrack} haptic style={styles.skipBtn}>
@@ -235,10 +255,30 @@ export default function PlayerScreen() {
 
         {/* Dedicated Studio Shortcuts */}
         <View style={styles.studioBar}>
-          <SonixButton label="🎚 Audio Lab" compact onPress={() => router.push('/audio-lab')} />
-          <SonixButton label="🎛 DJ Studio" compact onPress={() => router.push('/dj-studio')} />
-          <SonixButton label="🎬 Story/Reel" compact onPress={() => router.push('/story-maker')} />
-          <SonixButton label="✨ AR Visuals" compact onPress={() => router.push('/ar-visualizer')} />
+          <SonixButton
+            label="Audio Lab"
+            compact
+            icon={<SlidersDspIcon size={14} color={palette.primary} />}
+            onPress={() => router.push('/audio-lab')}
+          />
+          <SonixButton
+            label="DJ Studio"
+            compact
+            icon={<DjTurntableIcon size={14} color={palette.primary} />}
+            onPress={() => router.push('/dj-studio')}
+          />
+          <SonixButton
+            label="Story / Reel"
+            compact
+            icon={<VideoFilmIcon size={14} color={palette.primary} />}
+            onPress={() => router.push('/story-maker')}
+          />
+          <SonixButton
+            label="AR Visuals"
+            compact
+            icon={<SparklesIcon size={14} color={palette.primary} />}
+            onPress={() => router.push('/ar-visualizer')}
+          />
         </View>
       </ScrollView>
     </ModalShell>
@@ -257,20 +297,22 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
     padding: 4,
-    width: 232,
+    width: 244,
     position: 'relative',
   },
   modePillSlider: {
     position: 'absolute',
     top: 4,
     left: 4,
-    width: 112,
+    width: 118,
     height: 32,
     borderRadius: 999,
   },
   modeTab: {
-    width: 112,
+    width: 118,
     height: 32,
+    flexDirection: 'row',
+    gap: 5,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 2,

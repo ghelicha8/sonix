@@ -17,6 +17,9 @@ import { useSonixTheme } from '../../theme/ThemeContext';
 import { applyWebStyle, getSurfaceTokens } from '../../theme/uiStyles';
 import {
   BellIcon,
+  BoltIcon,
+  CloseIcon,
+  MusicalNoteIcon,
   MusicalNoteShieldIcon,
   PlayPauseIcon,
   SettingsGearIcon,
@@ -32,7 +35,7 @@ import { AmbientBackground } from '../ui/AmbientBackground';
 import { AnimatedPressable } from '../ui/AnimatedPressable';
 import { HeartBeatButton, TrackCoverArt } from '../ui/SonixPrimitives';
 
-export const SAFE_SCROLL_PADDING_BOTTOM = 148;
+export const SAFE_SCROLL_PADDING_BOTTOM = 152;
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -69,11 +72,9 @@ export function AppShell({ children }: AppShellProps) {
   const [shieldToast, setShieldToast] = useState<string | null>(null);
   const [eqBars, setEqBars] = useState<number[]>([0.4, 0.7, 0.5, 0.85, 0.35]);
 
-  const lastShieldTapRef = useRef<number>(0);
   const haloAnim = useRef(new Animated.Value(0)).current;
   const phaseRef = useRef<number>(0);
 
-  // Live animated Mini-Player equalizer + cover halo
   useEffect(() => {
     const interval = setInterval(() => {
       phaseRef.current += 1;
@@ -124,22 +125,15 @@ export function AppShell({ children }: AppShellProps) {
 
   const currentTabTitle = t.tabs[activeTabKey];
 
-  const handleNoteShieldTap = () => {
-    const now = Date.now();
-    if (now - lastShieldTapRef.current < 340) {
-      // Double-tap emergency server switch!
-      emergencySwitchNode();
-      setShieldToast('Emergency Switch -> Next Node');
-      setTimeout(() => setShieldToast(null), 1800);
-      lastShieldTapRef.current = 0;
-      return;
-    }
-    lastShieldTapRef.current = now;
-    setTimeout(() => {
-      if (lastShieldTapRef.current === now) {
-        router.push('/note-shield');
-      }
-    }, 350);
+  // Single-tap opens Note Shield INSTANTLY (zero delay); long-press switches emergency server!
+  const handleNoteShieldOpen = () => {
+    router.push('/note-shield');
+  };
+
+  const handleNoteShieldEmergencySwitch = () => {
+    emergencySwitchNode();
+    setShieldToast('Emergency Switch -> Next Verified Node');
+    setTimeout(() => setShieldToast(null), 1800);
   };
 
   const navTokens = getSurfaceTokens(uiStyle, palette, {
@@ -209,7 +203,6 @@ export function AppShell({ children }: AppShellProps) {
       <AmbientBackground />
 
       <View style={[styles.mainRow, isRTL && { flexDirection: 'row-reverse' }]}>
-        {/* Desktop Wide / Android Tablet-DeX Navigation Rail (includes prominent Settings!) */}
         {showDesktopSidebar && (
           <View
             style={[
@@ -261,7 +254,6 @@ export function AppShell({ children }: AppShellProps) {
                 );
               })}
 
-              {/* Prominent Settings item in Desktop Wide Sidebar (Pillar 1 Requirement) */}
               <View style={{ height: 1, backgroundColor: palette.border, marginVertical: 10 }} />
               <AnimatedPressable
                 onPress={() => router.push('/settings')}
@@ -283,7 +275,8 @@ export function AppShell({ children }: AppShellProps) {
               </AnimatedPressable>
 
               <AnimatedPressable
-                onPress={() => router.push('/note-shield')}
+                onPress={handleNoteShieldOpen}
+                onLongPress={handleNoteShieldEmergencySwitch}
                 style={[
                   styles.sidebarNavItem,
                   isRTL && { flexDirection: 'row-reverse' },
@@ -298,9 +291,8 @@ export function AppShell({ children }: AppShellProps) {
           </View>
         )}
 
-        {/* Primary Column: Top Header + Active Screen + Floating Mini-Player + 5-Tab Bottom Bar */}
         <View style={{ flex: 1, position: 'relative' }}>
-          {/* Persistent Top Header Bar (Visible on EVERY main tab) */}
+          {/* Persistent Top Header Bar */}
           <View
             style={[
               styles.topHeader,
@@ -318,7 +310,6 @@ export function AppShell({ children }: AppShellProps) {
               isRTL && { flexDirection: 'row-reverse' },
             ]}
           >
-            {/* Start Side: Sonix 3D Crystal Logo + Current Tab Title */}
             <View style={[styles.headerStart, isRTL && { flexDirection: 'row-reverse' }]}>
               <SonixCrystalLogo size={32} />
               <View>
@@ -331,7 +322,6 @@ export function AppShell({ children }: AppShellProps) {
               </View>
             </View>
 
-            {/* End Side (Always visible): optional inline Desktop toggle + 1. Note Shield + live ping, 2. Bell + badge, 3. Settings Gear */}
             <View style={[styles.headerActions, isRTL && { flexDirection: 'row-reverse' }]}>
               {isWebWideScreen && !showMobileFrame && (
                 <View
@@ -381,7 +371,8 @@ export function AppShell({ children }: AppShellProps) {
               )}
 
               <AnimatedPressable
-                onPress={handleNoteShieldTap}
+                onPress={handleNoteShieldOpen}
+                onLongPress={handleNoteShieldEmergencySwitch}
                 haptic
                 style={[
                   styles.shieldPill,
@@ -425,13 +416,13 @@ export function AppShell({ children }: AppShellProps) {
 
           {shieldToast && (
             <View style={[styles.toastBanner, { backgroundColor: palette.primary }]}>
+              <BoltIcon size={14} color={palette.textOnPrimary} />
               <Text style={{ color: palette.textOnPrimary, fontWeight: '800', fontSize: 12 }}>
-                ⚡ {shieldToast}
+                {shieldToast}
               </Text>
             </View>
           )}
 
-          {/* Notifications Dropdown Panel */}
           {notifOpen && (
             <View
               style={[
@@ -445,12 +436,10 @@ export function AppShell({ children }: AppShellProps) {
                   {t.header.notifications}
                 </Text>
                 <AnimatedPressable onPress={() => setNotifOpen(false)}>
-                  <Text style={{ color: palette.primary, fontWeight: '700', fontSize: 12 }}>
-                    {t.common.close}
-                  </Text>
+                  <CloseIcon size={16} color={palette.primary} />
                 </AnimatedPressable>
               </View>
-              <ScrollView style={{ maxHeight: 220 }}>
+              <ScrollView style={{ maxHeight: 220 }} keyboardShouldPersistTaps="handled">
                 {notifications.map((n) => (
                   <AnimatedPressable
                     key={n.id}
@@ -472,7 +461,6 @@ export function AppShell({ children }: AppShellProps) {
             </View>
           )}
 
-          {/* Optional Floating Lyrics Overlay Pill */}
           {floatingLyricsOpen && (
             <View
               style={[
@@ -483,25 +471,27 @@ export function AppShell({ children }: AppShellProps) {
                 },
               ]}
             >
-              <Text style={{ color: palette.primary, fontWeight: '800', fontSize: 11 }}>
-                ♪ FLOATING LYRICS
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <MusicalNoteIcon size={13} color={palette.primary} />
+                <Text style={{ color: palette.primary, fontWeight: '800', fontSize: 11 }}>
+                  FLOATING LYRICS
+                </Text>
+              </View>
               <Text style={{ color: palette.text, fontWeight: '700', fontSize: 13, marginTop: 2 }} numberOfLines={2}>
                 {activeLyricLine}
               </Text>
               <AnimatedPressable
                 onPress={() => setFloatingLyricsOpen(false)}
-                style={{ position: 'absolute', top: 6, right: 10 }}
+                style={{ position: 'absolute', top: 8, right: 10 }}
               >
-                <Text style={{ color: palette.textMuted, fontWeight: '800', fontSize: 12 }}>✕</Text>
+                <CloseIcon size={14} color={palette.textMuted} />
               </AnimatedPressable>
             </View>
           )}
 
-          {/* Main Active Tab Screen */}
           <View style={{ flex: 1 }}>{children}</View>
 
-          {/* Persistent Floating Mini-Player (positioned cleanly above 5-tab bar) */}
+          {/* Persistent Floating Mini-Player */}
           <View
             style={[
               styles.miniPlayerWrap,
@@ -519,7 +509,6 @@ export function AppShell({ children }: AppShellProps) {
                 }),
               ]}
             >
-              {/* Dancing Progress & Waveform Strip */}
               <View style={[styles.miniProgressBg, { backgroundColor: palette.border }]}>
                 <View
                   style={[
@@ -557,15 +546,14 @@ export function AppShell({ children }: AppShellProps) {
                     <TrackCoverArt track={currentTrack} size={42} radius={11} />
                   </Animated.View>
 
-                  <View style={{ flex: 1 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={[styles.miniTitle, { color: palette.text }]} numberOfLines={1}>
                       {currentTrack.title}
                     </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={{ color: palette.textMuted, fontSize: 11.5 }} numberOfLines={1}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      <Text style={{ color: palette.textMuted, fontSize: 11.5, flexShrink: 1 }} numberOfLines={1}>
                         {currentTrack.artistName}
                       </Text>
-                      {/* Live Multi-Bar Equalizer */}
                       <View style={styles.miniEqRow}>
                         {eqBars.map((val, i) => (
                           <View
@@ -592,11 +580,12 @@ export function AppShell({ children }: AppShellProps) {
                   <AnimatedPressable
                     onPress={togglePlayPause}
                     haptic
+                    stopPropagation
                     style={[styles.miniPlayBtn, { backgroundColor: palette.primary }]}
                   >
                     <PlayPauseIcon playing={isPlaying} size={17} color={palette.textOnPrimary} />
                   </AnimatedPressable>
-                  <AnimatedPressable onPress={nextTrack} haptic style={{ padding: 6 }}>
+                  <AnimatedPressable onPress={nextTrack} haptic stopPropagation style={{ padding: 6 }}>
                     <SkipIcon direction="next" size={17} color={palette.text} />
                   </AnimatedPressable>
                 </View>
@@ -604,7 +593,6 @@ export function AppShell({ children }: AppShellProps) {
             </View>
           </View>
 
-          {/* 5-Tab Musical-Note Bottom Navigation Bar (Mobile / Compact Form Factor) */}
           {!showDesktopSidebar && (
             <View
               style={[
@@ -685,11 +673,9 @@ export function AppShell({ children }: AppShellProps) {
     </View>
   );
 
-  // Desktop/Web Preview Wrapper: defaults to flagship Mobile-App Layout + top-corner toggle "Mobile View | Desktop Wide"
   if (isWebWideScreen) {
     return (
       <View style={[styles.webOuterStage, { backgroundColor: palette.isDark ? '#03040A' : '#DDE3F0' }]}>
-        {/* Clean Top-Corner Preview Toggle (only floating outside phone frame; Desktop Wide renders inline in Header) */}
         {showMobileFrame && (
           <View
             style={[
@@ -899,6 +885,9 @@ const styles = StyleSheet.create({
     top: 64,
     alignSelf: 'center',
     zIndex: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 999,
@@ -963,6 +952,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
   },
   miniTitle: {
     fontSize: 13.5,

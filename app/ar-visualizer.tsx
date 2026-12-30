@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
+import {
+  BoltIcon,
+  CameraIcon,
+  PlayPauseIcon,
+} from '../src/components/icons/MusicalNoteIcons';
 import { ModalShell } from '../src/components/layout/ModalShell';
 import { SonixButton, SonixCard, SonixPill } from '../src/components/ui/SonixPrimitives';
 import { audioEngine } from '../src/services/audioEngine';
@@ -15,7 +20,6 @@ export default function ArVisualizerScreen() {
   const [tick, setTick] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Live 60fps HTML5 Canvas 3D Crystal Musical Notes on Web + SVG fallback on Native
   useEffect(() => {
     if (Platform.OS !== 'web') {
       const id = setInterval(() => setTick((t) => (t + 1) % 360), 80);
@@ -29,7 +33,7 @@ export default function ArVisualizerScreen() {
       radius: 45 + (i % 4) * 32,
       speed: 0.012 + (i % 5) * 0.004,
       yBias: ((i % 7) - 3) * 24,
-      symbol: i % 2 === 0 ? '♪' : '♫',
+      beamed: i % 2 === 1,
     }));
 
     const render = () => {
@@ -42,7 +46,6 @@ export default function ArVisualizerScreen() {
           const h = canvas.height;
           ctx.clearRect(0, 0, w, h);
 
-          // Background gradient
           const grad = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w * 0.65);
           grad.addColorStop(0, palette.auroraB + '55');
           grad.addColorStop(0.55, palette.backgroundSecondary);
@@ -51,7 +54,6 @@ export default function ArVisualizerScreen() {
           ctx.fillRect(0, 0, w, h);
 
           if (arCameraOverlay) {
-            // Subtle AR spatial perspective grid
             ctx.strokeStyle = palette.primary + '33';
             ctx.lineWidth = 1;
             for (let gx = 0; gx <= w; gx += 40) {
@@ -71,7 +73,6 @@ export default function ArVisualizerScreen() {
           const spectrum = audioEngine.getSpectrumBars(16, phase);
           const bass = spectrum[1] ?? 0.5;
 
-          // Center glowing crystal energy ring
           ctx.beginPath();
           ctx.arc(w / 2, h / 2, 52 + bass * 42, 0, Math.PI * 2);
           ctx.strokeStyle = palette.primary;
@@ -81,24 +82,35 @@ export default function ArVisualizerScreen() {
           ctx.stroke();
           ctx.shadowBlur = 0;
 
-          // Orbiting 3D perspective Crystal Musical Notes
+          // Draw true vector crystal musical notes using Canvas path geometry (zero text glyphs)
           notes.forEach((n, idx) => {
             n.angle += n.speed * (isPlaying ? 1.35 : 0.45);
-            const z = Math.sin(n.angle); // -1..1 depth
-            const scale = 0.65 + (z + 1) * 0.48 + (spectrum[idx % spectrum.length] ?? 0.3) * 0.35;
+            const z = Math.sin(n.angle);
+            const scale = 0.65 + (z + 1) * 0.45 + (spectrum[idx % spectrum.length] ?? 0.3) * 0.35;
             const x = w / 2 + Math.cos(n.angle) * (n.radius + bass * 26);
             const y = h / 2 + n.yBias + Math.sin(n.angle * 2) * 26;
+            const col = idx % 3 === 0 ? palette.primary : idx % 3 === 1 ? palette.secondary : palette.accent;
 
             ctx.save();
             ctx.translate(x, y);
             ctx.scale(scale, scale);
-            ctx.font = 'bold 28px system-ui, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillStyle = idx % 3 === 0 ? palette.primary : idx % 3 === 1 ? palette.secondary : palette.accent;
-            ctx.shadowBlur = 16;
-            ctx.shadowColor = palette.primary;
-            ctx.fillText(n.symbol, 0, 0);
+            ctx.strokeStyle = col;
+            ctx.fillStyle = col;
+            ctx.lineWidth = 2.4;
+            ctx.shadowBlur = 14;
+            ctx.shadowColor = col;
+
+            // Note head
+            ctx.beginPath();
+            ctx.ellipse(-4, 7, 5, 3.6, -0.35, 0, Math.PI * 2);
+            ctx.fill();
+            // Stem + flag
+            ctx.beginPath();
+            ctx.moveTo(0, 6);
+            ctx.lineTo(0, -11);
+            ctx.lineTo(n.beamed ? 9 : 6, -14);
+            if (n.beamed) ctx.lineTo(9, 2);
+            ctx.stroke();
             ctx.restore();
           });
         }
@@ -115,9 +127,13 @@ export default function ArVisualizerScreen() {
   return (
     <ModalShell
       title="AR Crystal Visualizer"
-      subtitle={`Live 3D Musical Notes • ${formFactor.targetFps}fps FFT Audio-Reactive`}
+      subtitle={`Live 3D Vector Musical Notes • ${formFactor.targetFps}fps FFT Audio-Reactive`}
     >
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.container}
+        showsVerticalScrollIndicator={false}
+      >
         <SonixCard elevated style={{ padding: 10 }}>
           {Platform.OS === 'web' ? (
             <View style={styles.canvasWrap}>
@@ -154,19 +170,22 @@ export default function ArVisualizerScreen() {
 
         <View style={styles.controlsRow}>
           <SonixPill
-            label={`📷 AR Grid: ${arCameraOverlay ? 'ON' : 'OFF'}`}
+            label={`AR Grid: ${arCameraOverlay ? 'ON' : 'OFF'}`}
             active={arCameraOverlay}
+            icon={<CameraIcon size={14} color={arCameraOverlay ? palette.textOnPrimary : palette.primary} />}
             onPress={() => setArCameraOverlay((v) => !v)}
           />
           <SonixPill
-            label={`⚡ Energy: ${intensity.toUpperCase()}`}
+            label={`Energy: ${intensity.toUpperCase()}`}
             active={intensity === 'hyper'}
+            icon={<BoltIcon size={14} color={intensity === 'hyper' ? palette.textOnPrimary : palette.primary} />}
             onPress={() => setIntensity((p) => (p === 'hyper' ? 'chill' : 'hyper'))}
           />
           <SonixButton
-            label={isPlaying ? 'Pause Reactive Audio' : 'Play Reactive Audio'}
+            label={isPlaying ? 'Pause Audio' : 'Play Audio'}
             active={isPlaying}
             compact
+            icon={<PlayPauseIcon playing={isPlaying} size={14} color={isPlaying ? palette.textOnPrimary : palette.primary} />}
             onPress={togglePlayPause}
           />
         </View>
@@ -176,7 +195,7 @@ export default function ArVisualizerScreen() {
             Active Audio Source: {currentTrack.title}
           </Text>
           <Text style={{ color: palette.textMuted, fontSize: 12, marginTop: 4 }}>
-            Reacting in real time to Web Audio AnalyserNode FFT frequencies & active Cover Theme palette.
+            Reacting in real time to live audio FFT spectrum & active Cover Theme palette.
           </Text>
         </SonixCard>
       </ScrollView>

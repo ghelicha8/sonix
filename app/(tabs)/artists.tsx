@@ -2,7 +2,13 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  MusicalNoteIcon,
+  PlatformIcon,
+  PodcastMicIcon,
+} from '../../src/components/icons/MusicalNoteIcons';
 import { SAFE_SCROLL_PADDING_BOTTOM } from '../../src/components/layout/AppShell';
+import { AnimatedPressable } from '../../src/components/ui/AnimatedPressable';
 import { SonixButton, SonixCard, SonixPill } from '../../src/components/ui/SonixPrimitives';
 import { useSonixStore } from '../../src/state/SonixStore';
 import { useSonixTheme } from '../../src/theme/ThemeContext';
@@ -10,8 +16,7 @@ import { useSonixTheme } from '../../src/theme/ThemeContext';
 /**
  * ARTISTS SCREEN — STRICT SINGLE-RESPONSIBILITY (Pillar 1):
  * ONLY: Followed singers & Castbox podcast creators with official avatars.
- * Tapping any artist opens their unified Artist Page (/artist/[id]).
- * ZERO user-profile settings (user profile lives exclusively in Settings).
+ * ZERO emojis, ZERO nested pressable conflict, ZERO user-profile settings.
  */
 export default function ArtistsScreen() {
   const router = useRouter();
@@ -28,6 +33,7 @@ export default function ArtistsScreen() {
   return (
     <ScrollView
       style={{ flex: 1 }}
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={[
         styles.container,
         { paddingBottom: SAFE_SCROLL_PADDING_BOTTOM },
@@ -45,42 +51,49 @@ export default function ArtistsScreen() {
           onPress={() => setFilter('all')}
         />
         <SonixPill
-          label={`♪ ${t.artists.singers}`}
+          label={t.artists.singers}
           active={filter === 'singers'}
+          icon={<MusicalNoteIcon size={14} color={filter === 'singers' ? palette.textOnPrimary : palette.primary} />}
           onPress={() => setFilter('singers')}
         />
         <SonixPill
-          label={`🎙 ${t.artists.podcasts}`}
+          label={t.artists.podcasts}
           active={filter === 'podcasts'}
+          icon={<PodcastMicIcon size={14} color={filter === 'podcasts' ? palette.textOnPrimary : palette.primary} />}
           onPress={() => setFilter('podcasts')}
         />
       </View>
 
       <View style={{ gap: 12 }}>
         {visibleArtists.map((artist) => (
-          <SonixCard
-            key={artist.id}
-            onPress={() => router.push(`/artist/${artist.id}`)}
-          >
+          <SonixCard key={artist.id}>
             <View style={[styles.row, isRTL && { flexDirection: 'row-reverse' }]}>
-              <LinearGradient colors={artist.avatarColors} style={styles.avatar}>
-                <Text style={styles.initials}>{artist.initials}</Text>
-                {artist.liveEvents.some((e) => e.liveNow) && (
-                  <View style={[styles.liveBadge, { backgroundColor: palette.danger }]}>
-                    <Text style={styles.liveText}>LIVE</Text>
-                  </View>
-                )}
-              </LinearGradient>
+              <AnimatedPressable
+                onPress={() => router.push(`/artist/${artist.id}`)}
+                style={[styles.rowMain, isRTL && { flexDirection: 'row-reverse' }]}
+              >
+                <LinearGradient colors={artist.avatarColors} style={styles.avatar}>
+                  <Text style={styles.initials}>{artist.initials}</Text>
+                  {artist.liveEvents.some((e) => e.liveNow) && (
+                    <View style={[styles.liveBadge, { backgroundColor: palette.danger }]}>
+                      <Text style={styles.liveText}>LIVE</Text>
+                    </View>
+                  )}
+                </LinearGradient>
 
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.name, { color: palette.text }]}>{artist.name}</Text>
-                <Text style={{ color: palette.primary, fontSize: 11.5, fontWeight: '700' }}>
-                  {artist.isPodcastCreator ? 'Castbox Podcast Creator' : artist.platformPrimary.toUpperCase()} • {artist.monthlyListeners} {t.artists.monthlyListeners}
-                </Text>
-                <Text style={{ color: palette.textMuted, fontSize: 12, marginTop: 3 }} numberOfLines={2}>
-                  {artist.bio}
-                </Text>
-              </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.name, { color: palette.text }]} numberOfLines={1}>{artist.name}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2, minWidth: 0 }}>
+                    <PlatformIcon platform={artist.platformPrimary} size={13} />
+                    <Text style={{ color: palette.primary, fontSize: 11.5, fontWeight: '700', flex: 1 }} numberOfLines={1}>
+                      {artist.isPodcastCreator ? 'Castbox Creator' : artist.platformPrimary.toUpperCase()} • {artist.monthlyListeners}
+                    </Text>
+                  </View>
+                  <Text style={{ color: palette.textMuted, fontSize: 12, marginTop: 3 }} numberOfLines={2}>
+                    {artist.bio}
+                  </Text>
+                </View>
+              </AnimatedPressable>
 
               <SonixButton
                 label={artist.followed ? t.artists.following : t.artists.follow}
@@ -111,6 +124,12 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  rowMain: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,

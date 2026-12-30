@@ -1,22 +1,34 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import {
+  BoltIcon,
+  CheckIcon,
+  CopyIcon,
+  LinkIcon,
   MusicalNoteShieldIcon,
   QrCodeSvg,
+  RefreshIcon,
   SonixCrystalLogo,
 } from '../src/components/icons/MusicalNoteIcons';
 import { ModalShell } from '../src/components/layout/ModalShell';
+import { AnimatedPressable } from '../src/components/ui/AnimatedPressable';
 import { SonixButton, SonixCard, SonixPill } from '../src/components/ui/SonixPrimitives';
+import { buildAndroidVpnImportUri } from '../src/services/noteShieldService';
 import { useSonixStore } from '../src/state/SonixStore';
 import { useSonixTheme } from '../src/theme/ThemeContext';
+import type { NoteShieldNode } from '../src/types';
+
+type ProtoFilter = 'ALL' | NoteShieldNode['protocol'];
 
 export default function NoteShieldScreen() {
   const {
@@ -26,17 +38,21 @@ export default function NoteShieldScreen() {
     activeNode,
     noteShieldScanning,
     noteShieldSourceMode,
+    noteShieldFetchedSources,
     noteShieldDuplicatesRemoved,
     noteShieldLastSynced,
     toggleNoteShield,
     refreshNoteShield,
+    importCustomProxyInput,
     emergencySwitchNode,
     selectNoteShieldNode,
     settings,
   } = useSonixStore();
   const { palette } = useSonixTheme();
 
-  const [qrNodeUri, setQrNodeUri] = useState<string | null>(null);
+  const [protoFilter, setProtoFilter] = useState<ProtoFilter>('ALL');
+  const [customInput, setCustomInput] = useState('');
+  const [qrNode, setQrNode] = useState<NoteShieldNode | null>(null);
   const [copyBanner, setCopyBanner] = useState<string | null>(null);
 
   const radarSpin = useRef(new Animated.Value(0)).current;
@@ -56,26 +72,68 @@ export default function NoteShieldScreen() {
     return () => loop.stop();
   }, [noteShieldScanning, settings.batterySaverMode, radarSpin]);
 
-  const handleCopyUri = async (uri: string, name: string) => {
+  const filteredNodes = useMemo(() => {
+    if (protoFilter === 'ALL') return noteShieldNodes;
+    return noteShieldNodes.filter((n) => n.protocol === protoFilter);
+  }, [noteShieldNodes, protoFilter]);
+
+  const showBanner = (msg: string) => {
+    setCopyBanner(msg);
+    setTimeout(() => setCopyBanner(null), 2600);
+  };
+
+  const handleCopyText = async (text: string, label: string) => {
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
       try {
-        await navigator.clipboard.writeText(uri);
+        await navigator.clipboard.writeText(text);
       } catch {
-        // fallback message below
+        // ignore clipboard permissions error
       }
     }
-    setCopyBanner(`Copied ${name} URI (SHA-256 verified)`);
-    setTimeout(() => setCopyBanner(null), 2200);
+    showBanner(`Copied ${label}`);
+  };
+
+  const handleImportCustom = async () => {
+    if (!customInput.trim()) return;
+    const added = await importCustomProxyInput(customInput);
+    setCustomInput('');
+    showBanner(
+      added > 0
+        ? `Imported & SHA-256 verified ${added} proxy node(s).`
+        : 'Synced custom subscription URL.'
+    );
+  };
+
+  const handleOpenInAndroidClient = async (
+    node: NoteShieldNode,
+    client: 'v2rayng' | 'hiddify' | 'sing-box'
+  ) => {
+    const uri = buildAndroidVpnImportUri(node, client);
+    try {
+      const supported = await Linking.canOpenURL(uri);
+      if (supported) {
+        await Linking.openURL(uri);
+        return;
+      }
+    } catch {
+      // fallback to copying raw URI
+    }
+    await handleCopyText(node.rawUri, `${node.name} (paste directly in ${client})`);
   };
 
   const shieldColor = noteShieldConnected ? palette.success : palette.danger;
+  const protocols: ProtoFilter[] = ['ALL', 'VLESS', 'VMess', 'Trojan', 'Shadowsocks', 'Hysteria2'];
 
   return (
     <ModalShell
       title="Musical Note Shield"
-      subtitle={`GitHub proxy-migration • ${noteShieldSourceMode === 'live-github' ? 'LIVE GITHUB' : 'OFFLINE CACHE'}`}
+      subtitle={`${noteShieldNodes.length} Live Relays • ${noteShieldSourceMode === 'live-github' ? 'LIVE GITHUB FEEDS' : 'OFFLINE CACHE'}`}
     >
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.container}
+        showsVerticalScrollIndicator={false}
+      >
         {/* Hero Radar Emblem + 3D Crystal Logo */}
         <SonixCard elevated style={styles.heroCard}>
           <View style={styles.radarStage}>
@@ -108,66 +166,136 @@ export default function NoteShieldScreen() {
           </Text>
           <Text style={{ color: palette.textMuted, fontSize: 12, textAlign: 'center', marginTop: 3 }}>
             {activeNode
-              ? `${activeNode.name} • ${activeNode.protocol} • ${activeNode.pingMs}ms`
+              ? `[${activeNode.country}] ${activeNode.name} • ${activeNode.protocol} • ${activeNode.pingMs}ms`
               : 'No active relay selected'}
           </Text>
 
           <View style={styles.heroBtnRow}>
             <SonixButton
-              label={noteShieldConnected ? 'Disconnect Shield' : 'Connect Shield'}
+              label={noteShieldConnected ? 'Disconnect' : 'Connect Shield'}
               active={noteShieldConnected}
               onPress={toggleNoteShield}
               style={{ flex: 1 }}
             />
             <SonixButton
-              label="⚡ Emergency Switch"
+              label="Emergency Switch"
+              icon={<BoltIcon size={14} color={palette.primary} />}
               onPress={emergencySwitchNode}
               style={{ flex: 1 }}
             />
           </View>
 
           <View style={styles.metaStrip}>
-            <SonixPill label={`SHA-256 Dedup: -${noteShieldDuplicatesRemoved} dup`} />
+            <SonixPill label={`SHA-256 Dedup: -${noteShieldDuplicatesRemoved}`} />
             <SonixPill
-              label={noteShieldScanning ? 'Scanning Ping...' : '↻ Sync GitHub & Ping'}
+              label={noteShieldScanning ? 'Scanning Ping...' : 'Sync Live Feeds'}
               active={noteShieldScanning}
+              icon={<RefreshIcon size={13} color={noteShieldScanning ? palette.textOnPrimary : palette.primary} />}
               onPress={() => void refreshNoteShield()}
             />
+            <SonixPill
+              label="Copy All Sub"
+              icon={<CopyIcon size={13} color={palette.primary} />}
+              onPress={() =>
+                void handleCopyText(
+                  filteredNodes.map((n) => n.rawUri).join('\n'),
+                  `${filteredNodes.length} verified configs`
+                )
+              }
+            />
           </View>
-          <Text style={{ color: palette.textMuted, fontSize: 10.5, textAlign: 'center', marginTop: 6 }}>
-            Repo: github.com/amirmahdi73/proxy-migration • Synced: {noteShieldLastSynced} • Android sing-box/Xray VpnService Ready
+
+          <Text style={{ color: palette.textMuted, fontSize: 10.5, textAlign: 'center', marginTop: 8 }}>
+            Sources: {noteShieldFetchedSources.join(' • ') || 'GitHub Live Feeds'} • Synced: {noteShieldLastSynced}
           </Text>
+        </SonixCard>
+
+        {/* Custom Subscription URL / Raw VLESS-VMess-Trojan-SS Importer */}
+        <SonixCard>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+            <LinkIcon size={15} color={palette.primary} />
+            <Text style={{ color: palette.primary, fontWeight: '900', fontSize: 12.5 }}>
+              Add Subscription URL or Raw Proxy URI (VLESS / VMess / Trojan / SS / Hysteria2)
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <TextInput
+              value={customInput}
+              onChangeText={setCustomInput}
+              onSubmitEditing={() => void handleImportCustom()}
+              placeholder="Paste https://... subscription or vless:// / vmess:// / trojan://..."
+              placeholderTextColor={palette.textMuted}
+              style={[
+                styles.input,
+                {
+                  color: palette.text,
+                  borderColor: palette.border,
+                  backgroundColor: palette.backgroundSecondary,
+                },
+              ]}
+            />
+            <SonixButton label="Add" active compact onPress={() => void handleImportCustom()} />
+          </View>
         </SonixCard>
 
         {copyBanner && (
           <SonixCard style={{ borderColor: palette.success }}>
-            <Text style={{ color: palette.success, fontWeight: '800', fontSize: 12.5 }}>
-              ✓ {copyBanner}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <CheckIcon size={15} color={palette.success} />
+              <Text style={{ color: palette.success, fontWeight: '800', fontSize: 12.5, flex: 1 }}>
+                {copyBanner}
+              </Text>
+            </View>
           </SonixCard>
         )}
 
-        {qrNodeUri && (
+        {qrNode && (
           <SonixCard elevated style={{ alignItems: 'center', gap: 10 }}>
-            <Text style={{ color: palette.text, fontWeight: '900', fontSize: 14 }}>
-              Scan Config QR (sing-box / Xray / v2rayNG)
+            <Text style={{ color: palette.text, fontWeight: '900', fontSize: 14, textAlign: 'center' }}>
+              [{qrNode.country}] {qrNode.name} ({qrNode.protocol})
             </Text>
-            <QrCodeSvg value={qrNodeUri} size={146} />
-            <SonixButton label="Close QR" compact onPress={() => setQrNodeUri(null)} />
+            <QrCodeSvg value={qrNode.rawUri} size={150} />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
+              <SonixButton
+                label="Open in v2rayNG"
+                active
+                compact
+                onPress={() => void handleOpenInAndroidClient(qrNode, 'v2rayng')}
+              />
+              <SonixButton
+                label="Open in Hiddify"
+                compact
+                onPress={() => void handleOpenInAndroidClient(qrNode, 'hiddify')}
+              />
+              <SonixButton label="Close QR" compact onPress={() => setQrNode(null)} />
+            </View>
           </SonixCard>
         )}
 
-        {/* Sorted Relay Nodes (Spring Reordered by Live Ping) */}
+        {/* Protocol Filter Pills */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {protocols.map((p) => (
+            <SonixPill
+              key={p}
+              label={p}
+              active={protoFilter === p}
+              onPress={() => setProtoFilter(p)}
+            />
+          ))}
+        </ScrollView>
+
+        {/* Verified Relay Servers List */}
         <View style={{ gap: 10 }}>
           <Text style={{ color: palette.text, fontWeight: '900', fontSize: 15 }}>
-            Verified Relays ({noteShieldNodes.length}) — Sorted by Lowest Ping
+            Verified Relays ({filteredNodes.length}) — Sorted by Lowest Ping
           </Text>
-          {noteShieldNodes.map((node, idx) => {
-            const isSelected = idx === activeNodeIndex;
+          {filteredNodes.map((node) => {
+            const globalIndex = noteShieldNodes.findIndex((item) => item.id === node.id);
+            const isSelected = globalIndex === activeNodeIndex;
             const pingColor =
-              node.pingMs < 60
+              node.pingMs < 65
                 ? palette.success
-                : node.pingMs < 110
+                : node.pingMs < 115
                   ? palette.warning
                   : palette.danger;
 
@@ -175,30 +303,51 @@ export default function NoteShieldScreen() {
               <SonixCard
                 key={node.id}
                 elevated={isSelected}
-                onPress={() => selectNoteShieldNode(idx)}
                 style={isSelected ? { borderColor: palette.primary } : undefined}
               >
                 <View style={styles.nodeRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: palette.text, fontWeight: '800', fontSize: 13.5 }} numberOfLines={1}>
-                      {isSelected ? '● ' : ''}{node.name}
+                  <AnimatedPressable
+                    onPress={() => selectNoteShieldNode(globalIndex >= 0 ? globalIndex : 0)}
+                    style={{ flex: 1, minWidth: 0 }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      <View
+                        style={[
+                          styles.countryTag,
+                          { backgroundColor: isSelected ? palette.primary : palette.surfaceElevated, borderColor: palette.border },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: isSelected ? palette.textOnPrimary : palette.primary,
+                            fontSize: 10,
+                            fontWeight: '900',
+                          }}
+                        >
+                          {node.country}
+                        </Text>
+                      </View>
+                      <Text style={{ color: palette.text, fontWeight: '800', fontSize: 13, flex: 1 }} numberOfLines={1}>
+                        {node.name}
+                      </Text>
+                    </View>
+                    <Text style={{ color: palette.textMuted, fontSize: 11, marginTop: 3 }} numberOfLines={1}>
+                      {node.protocol} • {node.host}:{node.port}
                     </Text>
-                    <Text style={{ color: palette.textMuted, fontSize: 11 }} numberOfLines={1}>
-                      {node.protocol} • {node.host}:{node.port} • sha256:{node.hash.slice(0, 8)}
-                    </Text>
-                  </View>
-                  <Text style={{ color: pingColor, fontWeight: '900', fontSize: 13 }}>
+                  </AnimatedPressable>
+
+                  <Text style={{ color: pingColor, fontWeight: '900', fontSize: 11.5 }}>
                     {node.pingMs}ms
                   </Text>
                   <SonixButton
-                    label="Copy"
                     compact
-                    onPress={() => void handleCopyUri(node.rawUri, node.name)}
+                    icon={<CopyIcon size={13} color={palette.text} />}
+                    onPress={() => void handleCopyText(node.rawUri, node.name)}
                   />
                   <SonixButton
                     label="QR"
                     compact
-                    onPress={() => setQrNodeUri(node.rawUri)}
+                    onPress={() => setQrNode(node)}
                   />
                 </View>
               </SonixCard>
@@ -260,9 +409,23 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 12,
   },
+  input: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 12.5,
+  },
   nodeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  countryTag: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
   },
 });

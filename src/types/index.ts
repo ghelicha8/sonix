@@ -86,7 +86,12 @@ export interface Track {
   coverColors: [string, string, string];
   coverImage?: string;
   youtubeId?: string;
+  spotifyId?: string;
+  soundcloudUrl?: string;
+  embedUrl?: string;
+  externalUrl?: string;
   audioUrl?: string;
+  feedUrl?: string;
   synthScale?: number[];
   offlineDownloaded: boolean;
   keepForever: boolean;
@@ -98,6 +103,7 @@ export interface Track {
   isPodcast?: boolean;
   releaseDate: string;
   lyrics: LyricLine[];
+  lyricsLoadedFromApi?: boolean;
 }
 
 export interface Artist {
@@ -209,6 +215,9 @@ export interface SonixSettings {
     soundcloud: boolean;
     castbox: boolean;
   };
+  spotifyAccessToken: string;
+  customProxySubUrl: string;
+  customPodcastRssUrl: string;
   revenuePriorityMode: 'artist-first' | 'balanced' | 'direct-tip';
   activeSupportIndicator: boolean;
 

@@ -12,7 +12,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSonixStore } from '../../state/SonixStore';
 import { useSonixTheme } from '../../theme/ThemeContext';
-import { SettingsGearIcon, SonixCrystalLogo } from '../icons/MusicalNoteIcons';
+import { BackArrowIcon, SettingsGearIcon, SonixCrystalLogo } from '../icons/MusicalNoteIcons';
 import { AmbientBackground } from '../ui/AmbientBackground';
 import { AnimatedPressable } from '../ui/AnimatedPressable';
 
@@ -84,9 +84,7 @@ export function ModalShell({
             haptic
             style={[styles.backBtn, { backgroundColor: palette.surfaceElevated, borderColor: palette.border }]}
           >
-            <Text style={{ color: palette.text, fontWeight: '900', fontSize: 15 }}>
-              {isRTL ? '→' : '←'}
-            </Text>
+            <BackArrowIcon size={18} color={palette.text} rtl={isRTL} />
           </AnimatedPressable>
           <SonixCrystalLogo size={26} />
           <View style={{ flexShrink: 1 }}>

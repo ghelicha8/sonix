@@ -1,6 +1,19 @@
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  CheckIcon,
+  ChevronIcon,
+  CpuAiIcon,
+  DevicesSyncIcon,
+  DjTurntableIcon,
+  MusicalNoteShieldIcon,
+  PaletteIcon,
+  PlatformIcon,
+  SlidersDspIcon,
+  SparklesIcon,
+  VideoFilmIcon,
+} from '../src/components/icons/MusicalNoteIcons';
 import { ModalShell } from '../src/components/layout/ModalShell';
 import { AnimatedPressable } from '../src/components/ui/AnimatedPressable';
 import {
@@ -15,29 +28,23 @@ import { useSonixStore } from '../src/state/SonixStore';
 import { COLOR_THEME_LIST } from '../src/theme/palettes';
 import { useSonixTheme } from '../src/theme/ThemeContext';
 import { applyWebStyle, getSurfaceTokens, UI_STYLE_LIST } from '../src/theme/uiStyles';
-import { ContentLanguage, UILanguage } from '../src/types';
+import type { ContentLanguage, UILanguage } from '../src/types';
 
 type SectionKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 
-/**
- * SETTINGS SCREEN — THE SINGLE AUTHORITATIVE HOME FOR ALL SETTINGS (Pillar 1 & 2):
- * Clean styled accordion/section cards A–F including:
- * - Layer 1: 8 Full Structural UI Design Systems (live visual preview cards)
- * - Layer 2: 9 Artistic Color Themes + Dedicated Full-App Dynamic Cover Theme Toggle
- * - Independent App UI Language (RTL/LTR) & Content/Lyrics Language
- */
 export default function SettingsScreen() {
   const router = useRouter();
-  const { settings, updateSettings, currentTrack } = useSonixStore();
+  const { settings, updateSettings, currentTrack, refreshLiveCatalog } = useSonixStore();
   const { palette, uiStyle, t, isRTL, formFactor } = useSonixTheme();
   const [openSections, setOpenSections] = useState<Record<SectionKey, boolean>>({
     A: true,
     B: true,
-    C: false,
+    C: true,
     D: false,
     E: false,
     F: true,
   });
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const toggleSec = (key: SectionKey) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -58,13 +65,41 @@ export default function SettingsScreen() {
   ];
 
   const studios = [
-    { label: '🛡 Note Shield', route: '/note-shield' as const },
-    { label: '🎚 Audio Lab DSP', route: '/audio-lab' as const },
-    { label: '🎛 Sonix DJ Studio', route: '/dj-studio' as const },
-    { label: '🎬 Story / Reel Studio', route: '/story-maker' as const },
-    { label: '✨ AR Visualizer', route: '/ar-visualizer' as const },
-    { label: '🤝 AI & Social Hub', route: '/ai-social' as const },
-    { label: '🧰 Power Utilities', route: '/utilities' as const },
+    {
+      label: 'Note Shield',
+      route: '/note-shield' as const,
+      icon: <MusicalNoteShieldIcon size={15} color={palette.success} accent={palette.primary} />,
+    },
+    {
+      label: 'Audio Lab DSP',
+      route: '/audio-lab' as const,
+      icon: <SlidersDspIcon size={15} color={palette.primary} />,
+    },
+    {
+      label: 'Sonix DJ Studio',
+      route: '/dj-studio' as const,
+      icon: <DjTurntableIcon size={15} color={palette.primary} />,
+    },
+    {
+      label: 'Story / Reel Studio',
+      route: '/story-maker' as const,
+      icon: <VideoFilmIcon size={15} color={palette.primary} />,
+    },
+    {
+      label: 'AR Visualizer',
+      route: '/ar-visualizer' as const,
+      icon: <SparklesIcon size={15} color={palette.primary} />,
+    },
+    {
+      label: 'AI & Android Sync',
+      route: '/ai-social' as const,
+      icon: <DevicesSyncIcon size={15} color={palette.primary} />,
+    },
+    {
+      label: 'Power Utilities',
+      route: '/utilities' as const,
+      icon: <CpuAiIcon size={15} color={palette.primary} />,
+    },
   ];
 
   return (
@@ -75,19 +110,17 @@ export default function SettingsScreen() {
     >
       <ScrollView
         style={{ flex: 1 }}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
-        {/* SECTION B FIRST OR IN ORDER A -> F: Keep exact alphabetical order A -> F with B open by default */}
         {/* A. Languages & Offline Auto-Translation */}
         <SonixCard>
           <AnimatedPressable onPress={() => toggleSec('A')} style={styles.secHeader}>
             <Text style={[styles.secTitle, { color: palette.primary }]}>
               {t.settings.secLanguages}
             </Text>
-            <Text style={{ color: palette.textMuted, fontWeight: '900' }}>
-              {openSections.A ? '▾' : '▸'}
-            </Text>
+            <ChevronIcon size={16} color={palette.textMuted} open={openSections.A} />
           </AnimatedPressable>
 
           {openSections.A && (
@@ -143,20 +176,17 @@ export default function SettingsScreen() {
           )}
         </SonixCard>
 
-        {/* B. UI Design Style & Artistic Theme Studio (Dual-Layer Engine) */}
+        {/* B. UI Design Style & Artistic Theme Studio */}
         <SonixCard elevated>
           <AnimatedPressable onPress={() => toggleSec('B')} style={styles.secHeader}>
             <Text style={[styles.secTitle, { color: palette.primary }]}>
               {t.settings.secDesignStudio}
             </Text>
-            <Text style={{ color: palette.textMuted, fontWeight: '900' }}>
-              {openSections.B ? '▾' : '▸'}
-            </Text>
+            <ChevronIcon size={16} color={palette.textMuted} open={openSections.B} />
           </AnimatedPressable>
 
           {openSections.B && (
             <View style={styles.secBody}>
-              {/* Layer 1: 8 Full Structural UI Design Systems */}
               <Text style={[styles.subHeading, { color: palette.text }]}>
                 {t.settings.uiStyleTitle}
               </Text>
@@ -172,7 +202,6 @@ export default function SettingsScreen() {
                       key={desc.id}
                       haptic
                       onPress={() => updateSettings({ uiStyle: desc.id })}
-                      pressedWebExtra={previewTokens.pressedWebExtra}
                       style={[
                         styles.styleCard,
                         applyWebStyle(previewTokens.container, previewTokens.webExtra),
@@ -189,11 +218,7 @@ export default function SettingsScreen() {
                         >
                           {desc.badge}
                         </Text>
-                        {selected && (
-                          <Text style={{ color: palette.textOnPrimary, fontSize: 11, fontWeight: '900' }}>
-                            ✓ ACTIVE
-                          </Text>
-                        )}
+                        {selected && <CheckIcon size={13} color={palette.textOnPrimary} />}
                       </View>
                       <Text
                         style={{
@@ -232,10 +257,13 @@ export default function SettingsScreen() {
                 ]}
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: palette.text, fontWeight: '900', fontSize: 14 }}>
-                    🎨 {t.settings.dynamicCoverToggle}
-                  </Text>
-                  <Text style={{ color: palette.textMuted, fontSize: 11.5, marginTop: 2 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <PaletteIcon size={16} color={palette.primary} />
+                    <Text style={{ color: palette.text, fontWeight: '900', fontSize: 14, flex: 1 }}>
+                      {t.settings.dynamicCoverToggle}
+                    </Text>
+                  </View>
+                  <Text style={{ color: palette.textMuted, fontSize: 11.5, marginTop: 3 }}>
                     {t.settings.dynamicCoverDesc}
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 6, marginTop: 6, alignItems: 'center' }}>
@@ -252,8 +280,8 @@ export default function SettingsScreen() {
                         }}
                       />
                     ))}
-                    <Text style={{ color: palette.primary, fontSize: 11, fontWeight: '800' }}>
-                      Active: {currentTrack.title}
+                    <Text style={{ color: palette.primary, fontSize: 11, fontWeight: '800' }} numberOfLines={1}>
+                      {currentTrack.title}
                     </Text>
                   </View>
                 </View>
@@ -263,7 +291,6 @@ export default function SettingsScreen() {
                 />
               </View>
 
-              {/* Layer 2: 9 Artistic Color Themes */}
               <Text style={[styles.subHeading, { color: palette.text, marginTop: 6 }]}>
                 {t.settings.colorThemesTitle}
               </Text>
@@ -305,7 +332,6 @@ export default function SettingsScreen() {
                 })}
               </View>
 
-              {/* Extra Theme Studio Controls */}
               <Text style={[styles.label, { color: palette.text, marginTop: 8 }]}>
                 Custom App Icon (Android 13+ Monochrome Ready)
               </Text>
@@ -359,28 +385,27 @@ export default function SettingsScreen() {
           )}
         </SonixCard>
 
-        {/* C. Accounts & Artist Monetization */}
+        {/* C. Accounts, Live Platform Bridges & Artist Monetization */}
         <SonixCard>
           <AnimatedPressable onPress={() => toggleSec('C')} style={styles.secHeader}>
             <Text style={[styles.secTitle, { color: palette.primary }]}>
               {t.settings.secAccounts}
             </Text>
-            <Text style={{ color: palette.textMuted, fontWeight: '900' }}>
-              {openSections.C ? '▾' : '▸'}
-            </Text>
+            <ChevronIcon size={16} color={palette.textMuted} open={openSections.C} />
           </AnimatedPressable>
           {openSections.C && (
             <View style={styles.secBody}>
               <ToggleRow
-                label="Zero-Login Anonymous Mode (No Forced Account)"
+                label="Zero-Login Open Streaming Mode"
                 value={settings.zeroLoginMode}
                 onChange={(v) => updateSettings({ zeroLoginMode: v })}
                 textColor={palette.text}
                 isRTL={isRTL}
               />
               <SonixButton
-                label={settings.googleConnected ? '✓ Connected with Google' : 'Continue with Google (Optional)'}
+                label={settings.googleConnected ? 'Connected with Google' : 'Continue with Google (Optional)'}
                 active={settings.googleConnected}
+                icon={settings.googleConnected ? <CheckIcon size={15} color={palette.textOnPrimary} /> : undefined}
                 onPress={() =>
                   updateSettings({
                     googleConnected: !settings.googleConnected,
@@ -388,15 +413,23 @@ export default function SettingsScreen() {
                   })
                 }
               />
+
               <Text style={[styles.label, { color: palette.text, marginTop: 6 }]}>
-                Per-Platform OAuth Bridges
+                Active 4-Platform Bridges (Spotify, YouTube Music, SoundCloud, Castbox)
               </Text>
               <View style={styles.wrapRow}>
                 {(['spotify', 'youtube', 'soundcloud', 'castbox'] as const).map((plat) => (
                   <SonixPill
                     key={plat}
-                    label={`${settings.oauthConnections[plat] ? '✓ ' : '+ '}${plat.toUpperCase()}`}
+                    label={plat.toUpperCase()}
                     active={settings.oauthConnections[plat]}
+                    icon={
+                      <PlatformIcon
+                        platform={plat}
+                        size={14}
+                        color={settings.oauthConnections[plat] ? palette.textOnPrimary : undefined}
+                      />
+                    }
                     onPress={() => {
                       const next = !settings.oauthConnections[plat];
                       updateSettings({
@@ -409,6 +442,63 @@ export default function SettingsScreen() {
                   />
                 ))}
               </View>
+
+              {/* Real Spotify Web API Token (Optional upgrade over zero-login live catalog) */}
+              <Text style={[styles.label, { color: palette.text, marginTop: 4 }]}>
+                Spotify Web API OAuth Token (Optional Personal Library Sync)
+              </Text>
+              <TextInput
+                value={settings.spotifyAccessToken}
+                onChangeText={(txt) => updateSettings({ spotifyAccessToken: txt })}
+                placeholder="Paste Spotify Bearer token (optional — open catalog works without login)"
+                placeholderTextColor={palette.textMuted}
+                secureTextEntry
+                style={[
+                  styles.textInput,
+                  {
+                    color: palette.text,
+                    borderColor: palette.border,
+                    backgroundColor: palette.backgroundSecondary,
+                  },
+                ]}
+              />
+
+              {/* Real Castbox / Podcast RSS Feed URL */}
+              <Text style={[styles.label, { color: palette.text }]}>
+                Default Castbox / Podcast RSS Feed URL
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <TextInput
+                  value={settings.customPodcastRssUrl}
+                  onChangeText={(txt) => updateSettings({ customPodcastRssUrl: txt })}
+                  placeholder="https://lexfridman.com/feed/podcast/"
+                  placeholderTextColor={palette.textMuted}
+                  style={[
+                    styles.textInput,
+                    {
+                      flex: 1,
+                      color: palette.text,
+                      borderColor: palette.border,
+                      backgroundColor: palette.backgroundSecondary,
+                    },
+                  ]}
+                />
+                <SonixButton
+                  label="Sync"
+                  active
+                  compact
+                  onPress={async () => {
+                    await refreshLiveCatalog();
+                    setSyncNotice('Live 4-platform catalog & Castbox RSS synced.');
+                    setTimeout(() => setSyncNotice(null), 2600);
+                  }}
+                />
+              </View>
+              {syncNotice && (
+                <Text style={{ color: palette.success, fontSize: 12, fontWeight: '700' }}>
+                  {syncNotice}
+                </Text>
+              )}
 
               <Text style={[styles.label, { color: palette.text, marginTop: 6 }]}>
                 Artist Revenue-Priority Mode
@@ -440,9 +530,7 @@ export default function SettingsScreen() {
             <Text style={[styles.secTitle, { color: palette.primary }]}>
               {t.settings.secPlayerPip}
             </Text>
-            <Text style={{ color: palette.textMuted, fontWeight: '900' }}>
-              {openSections.D ? '▾' : '▸'}
-            </Text>
+            <ChevronIcon size={16} color={palette.textMuted} open={openSections.D} />
           </AnimatedPressable>
           {openSections.D && (
             <View style={styles.secBody}>
@@ -454,7 +542,7 @@ export default function SettingsScreen() {
                   onPress={() => updateSettings({ videoPlaybackMode: 'resizable-pip' })}
                 />
                 <SonixPill
-                  label="Background / Lock-Screen Audio-Video"
+                  label="Background / Lock-Screen Video"
                   active={settings.videoPlaybackMode === 'background-lockscreen'}
                   onPress={() => updateSettings({ videoPlaybackMode: 'background-lockscreen' })}
                 />
@@ -540,9 +628,7 @@ export default function SettingsScreen() {
             <Text style={[styles.secTitle, { color: palette.primary }]}>
               {t.settings.secStoragePrivacy}
             </Text>
-            <Text style={{ color: palette.textMuted, fontWeight: '900' }}>
-              {openSections.E ? '▾' : '▸'}
-            </Text>
+            <ChevronIcon size={16} color={palette.textMuted} open={openSections.E} />
           </AnimatedPressable>
           {openSections.E && (
             <View style={styles.secBody}>
@@ -620,9 +706,7 @@ export default function SettingsScreen() {
             <Text style={[styles.secTitle, { color: palette.primary }]}>
               {t.settings.secQuickStudios}
             </Text>
-            <Text style={{ color: palette.textMuted, fontWeight: '900' }}>
-              {openSections.F ? '▾' : '▸'}
-            </Text>
+            <ChevronIcon size={16} color={palette.textMuted} open={openSections.F} />
           </AnimatedPressable>
           {openSections.F && (
             <View style={[styles.wrapRow, { marginTop: 10 }]}>
@@ -630,6 +714,7 @@ export default function SettingsScreen() {
                 <SonixButton
                   key={s.route}
                   label={s.label}
+                  icon={s.icon}
                   compact
                   onPress={() => router.push(s.route)}
                 />
@@ -691,6 +776,13 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '800',
   },
+  textInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 12.5,
+  },
   wrapRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -699,12 +791,11 @@ const styles = StyleSheet.create({
   styleGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    justifyContent: 'space-between',
+    rowGap: 10,
   },
   styleCard: {
-    width: '48%' as unknown as number,
-    minWidth: 152,
-    flexGrow: 1,
+    width: '48.5%' as unknown as number,
     padding: 12,
   },
   styleCardTop: {
@@ -723,12 +814,11 @@ const styles = StyleSheet.create({
   swatchGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    justifyContent: 'space-between',
+    rowGap: 8,
   },
   swatchCard: {
-    width: '31%' as unknown as number,
-    minWidth: 104,
-    flexGrow: 1,
+    width: '31.8%' as unknown as number,
     padding: 10,
     borderRadius: 14,
   },

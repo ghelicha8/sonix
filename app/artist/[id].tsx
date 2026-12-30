@@ -2,6 +2,15 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  DnaGraphIcon,
+  LiveRadioIcon,
+  MusicalNoteIcon,
+  PlatformIcon,
+  PlayPauseIcon,
+  StarIcon,
+  VideoFilmIcon,
+} from '../../src/components/icons/MusicalNoteIcons';
 import { ModalShell } from '../../src/components/layout/ModalShell';
 import {
   HeartBeatButton,
@@ -13,11 +22,6 @@ import {
 import { useSonixStore } from '../../src/state/SonixStore';
 import { useSonixTheme } from '../../src/theme/ThemeContext';
 
-/**
- * UNIFIED ARTIST DETAIL PAGE (Pillar 1):
- * Bio, Follow, Combined Top Tracks across 3 platforms, All Tracks, Music Videos,
- * Live Hub, Top Fan Covers, Artist DNA Graph, and Direct Artist Support.
- */
 export default function ArtistDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -34,17 +38,17 @@ export default function ArtistDetailScreen() {
 
   const artist = artists.find((a) => a.id === id) ?? artists[0];
   const artistTracks = tracks.filter((tr) => tr.artistId === artist.id && !tr.deletedAt);
-  const combinedTopTracks = artistTracks.length > 0 ? artistTracks : tracks.slice(0, 3);
+  const combinedTopTracks = artistTracks.length > 0 ? artistTracks : tracks.slice(0, 4);
   const musicVideos = combinedTopTracks.filter((tr) => tr.hasVideo);
 
   return (
     <ModalShell title={artist.name} subtitle={`${artist.region} • ${artist.monthlyListeners}`}>
       <ScrollView
         style={{ flex: 1 }}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
-        {/* Hero Bio & Follow */}
         <SonixCard elevated>
           <View style={styles.heroRow}>
             <LinearGradient colors={artist.avatarColors} style={styles.heroAvatar}>
@@ -65,9 +69,10 @@ export default function ArtistDetailScreen() {
                   onPress={() => toggleFollowArtist(artist.id)}
                 />
                 <SonixButton
-                  label={supportTipped ? '💎 Supported!' : '💎 Direct Support'}
+                  label={supportTipped ? 'Supported' : 'Direct Support'}
                   active={supportTipped}
                   compact
+                  icon={<StarIcon size={13} color={supportTipped ? palette.textOnPrimary : palette.primary} />}
                   onPress={() => setSupportTipped(true)}
                 />
               </View>
@@ -78,7 +83,6 @@ export default function ArtistDetailScreen() {
           </Text>
         </SonixCard>
 
-        {/* Combined Top Tracks Across 3 Platforms */}
         <SonixCard>
           <Text style={[styles.secTitle, { color: palette.text }]}>
             Combined Top Tracks (Spotify • YouTube • SoundCloud)
@@ -91,11 +95,19 @@ export default function ArtistDetailScreen() {
                   <Text style={{ color: palette.text, fontWeight: '800', fontSize: 13.5 }} numberOfLines={1}>
                     {tr.title}
                   </Text>
-                  <Text style={{ color: palette.textMuted, fontSize: 11.5 }}>
-                    {tr.platform.toUpperCase()} • {tr.playCount}K streams
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
+                    <PlatformIcon platform={tr.platform} size={12} />
+                    <Text style={{ color: palette.textMuted, fontSize: 11.5 }}>
+                      {tr.platform.toUpperCase()} • {tr.playCount}K streams
+                    </Text>
+                  </View>
                 </View>
-                <SonixButton label="▶" active compact onPress={() => playTrack(tr)} />
+                <SonixButton
+                  active
+                  compact
+                  icon={<PlayPauseIcon playing={false} size={14} color={palette.textOnPrimary} />}
+                  onPress={() => playTrack(tr)}
+                />
                 <HeartBeatButton
                   liked={favoriteIds.includes(tr.id)}
                   onPress={() => toggleFavorite(tr.id)}
@@ -106,17 +118,20 @@ export default function ArtistDetailScreen() {
           </View>
         </SonixCard>
 
-        {/* Music Videos */}
         {musicVideos.length > 0 && (
           <SonixCard>
-            <Text style={[styles.secTitle, { color: palette.text }]}>
-              🎬 Music Videos ({musicVideos.length})
-            </Text>
+            <View style={styles.secHeaderRow}>
+              <VideoFilmIcon size={16} color={palette.primary} />
+              <Text style={[styles.secTitle, { color: palette.text }]}>
+                Music Videos ({musicVideos.length})
+              </Text>
+            </View>
             <View style={{ gap: 8, marginTop: 10 }}>
               {musicVideos.map((mv) => (
                 <SonixPill
                   key={mv.id}
-                  label={`▶ Watch Video: ${mv.title}`}
+                  label={`Watch: ${mv.title}`}
+                  icon={<PlayPauseIcon playing={false} size={13} color={palette.primary} />}
                   onPress={() => {
                     playTrack(mv);
                     router.push('/player');
@@ -127,11 +142,11 @@ export default function ArtistDetailScreen() {
           </SonixCard>
         )}
 
-        {/* Artist DNA Graph */}
         <SonixCard>
-          <Text style={[styles.secTitle, { color: palette.text }]}>
-            🧬 Artist DNA Graph
-          </Text>
+          <View style={styles.secHeaderRow}>
+            <DnaGraphIcon size={16} color={palette.primary} />
+            <Text style={[styles.secTitle, { color: palette.text }]}>Artist DNA Graph</Text>
+          </View>
           <View style={{ gap: 9, marginTop: 10 }}>
             {artist.dnaGenres.map((g) => (
               <View key={g.label} style={{ gap: 4 }}>
@@ -140,24 +155,19 @@ export default function ArtistDetailScreen() {
                   <Text style={{ color: palette.primary, fontWeight: '800', fontSize: 12 }}>{g.weight}%</Text>
                 </View>
                 <View style={[styles.dnaTrack, { backgroundColor: palette.surfaceElevated }]}>
-                  <View
-                    style={[
-                      styles.dnaFill,
-                      { width: `${g.weight}%`, backgroundColor: palette.primary },
-                    ]}
-                  />
+                  <View style={[styles.dnaFill, { width: `${g.weight}%`, backgroundColor: palette.primary }]} />
                 </View>
               </View>
             ))}
           </View>
         </SonixCard>
 
-        {/* Live Hub */}
         {artist.liveEvents.length > 0 && (
           <SonixCard>
-            <Text style={[styles.secTitle, { color: palette.text }]}>
-              🏟 Live Hub & Upcoming Shows
-            </Text>
+            <View style={styles.secHeaderRow}>
+              <LiveRadioIcon size={16} color={palette.danger} />
+              <Text style={[styles.secTitle, { color: palette.text }]}>Live Hub & Upcoming Shows</Text>
+            </View>
             <View style={{ gap: 8, marginTop: 10 }}>
               {artist.liveEvents.map((ev) => (
                 <View
@@ -181,19 +191,19 @@ export default function ArtistDetailScreen() {
           </SonixCard>
         )}
 
-        {/* Top Fan Covers */}
         {artist.fanCovers.length > 0 && (
           <SonixCard>
-            <Text style={[styles.secTitle, { color: palette.text }]}>
-              🎸 Top Fan Covers
-            </Text>
+            <View style={styles.secHeaderRow}>
+              <MusicalNoteIcon size={16} color={palette.primary} />
+              <Text style={[styles.secTitle, { color: palette.text }]}>Top Fan Covers</Text>
+            </View>
             <View style={{ gap: 8, marginTop: 10 }}>
               {artist.fanCovers.map((fc) => (
                 <View key={fc.id} style={[styles.liveRow, { borderColor: palette.border }]}>
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: palette.text, fontWeight: '800', fontSize: 13 }}>{fc.title}</Text>
                     <Text style={{ color: palette.textMuted, fontSize: 11.5 }}>
-                      by {fc.creator} • {fc.duration} • ♥ {fc.likes.toLocaleString()}
+                      by {fc.creator} • {fc.duration} • {fc.likes.toLocaleString()} likes
                     </Text>
                   </View>
                 </View>
@@ -230,6 +240,11 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '900',
     fontSize: 24,
+  },
+  secHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
   },
   secTitle: {
     fontSize: 14.5,

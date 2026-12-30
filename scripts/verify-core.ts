@@ -200,4 +200,27 @@ test('9. 3D Crystal Logo Assets & All 6 Android Native Config Plugins exist', ()
   }
 });
 
+test('10. Zero-Emoji Policy: 100% Graphical Vector SVG Icons across app/ and src/', () => {
+  const walk = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walk(full));
+      else if (/\.(ts|tsx)$/.test(entry.name)) out.push(full);
+    }
+    return out;
+  };
+  const files = [...walk(path.join(ROOT, 'app')), ...walk(path.join(ROOT, 'src'))];
+  const emojiRegex = /\p{Extended_Pictographic}/u;
+  const violations: string[] = [];
+  for (const f of files) {
+    const content = fs.readFileSync(f, 'utf8');
+    if (emojiRegex.test(content)) {
+      const match = content.match(emojiRegex)?.[0];
+      violations.push(`${path.relative(ROOT, f)} -> "${match}"`);
+    }
+  }
+  assert.deepEqual(violations, [], `Found forbidden emojis in UI/code: ${violations.join(', ')}`);
+});
+
 console.log(`\nALL ${passed} CORE VERIFICATION GATES PASSED (100%)!\n`);
