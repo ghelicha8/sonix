@@ -5,7 +5,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Sonix',
   slug: 'sonix',
   scheme: 'sonix',
-  version: '2.2.0',
+  version: '2.3.0',
   orientation: 'default',
   userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
@@ -15,7 +15,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: 'com.sonix.godmode',
-    versionCode: 3,
+    versionCode: 4,
     predictiveBackGestureEnabled: true,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',

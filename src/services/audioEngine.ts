@@ -1,5 +1,5 @@
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
-import type { AudioPlayer } from 'expo-audio';
+import type { AudioPlayer, AudioStatus } from 'expo-audio';
 import { Platform } from 'react-native';
 import type { AudioEqState, Track } from '../types';
 
@@ -13,16 +13,25 @@ export const EQ_PRESETS: Record<AudioEqState['preset'], number[]> = {
   'Studio Master': [1, 1, 0, 0, 1, 1, 2, 2, 3, 2],
 };
 
-type ProgressListener = (posSec: number, durationSec: number, playing: boolean) => void;
+export interface PlaybackStatusEvent {
+  currentTime: number;
+  duration: number;
+  isPlaying: boolean;
+  isBuffering: boolean;
+  didJustFinish: boolean;
+  error?: string | null;
+  isPreview?: boolean;
+}
+
+type StatusListener = (event: PlaybackStatusEvent) => void;
 
 /**
- * Dual-Platform Real Audio Engine:
- * - On Web: Plays REAL audio streams (Audius full-length MP3, iTunes M4A, Castbox RSS MP3) through
- *   HTMLAudioElement + Web Audio API 10-band BiquadFilterNode EQ + BassBoost + XY FX + AnalyserNode FFT.
- * - On Android / iOS: Plays REAL audio streams natively via `expo-audio` (ExoPlayer / AVPlayer) with
- *   background playback enabled, live seeking, and real playbackRate!
- * - For embedded-only tracks (YouTube / SoundCloud Widget / Spotify Embed), yields cleanly to the
- *   embedded player without playing competing synthetic tones.
+ * Dual-Platform Real Audio Engine (100% Real Callbacks — ZERO Fake Timers!):
+ * - On Android / iOS: Plays REAL full-length streams (`audio/mp4`, `.m3u8` HLS, MP3, local/Telegram files)
+ *   natively via `expo-audio` (ExoPlayer / AVPlayer) with `playbackStatusUpdate` event callbacks!
+ * - On Web: Plays REAL full-length audio via HTMLAudioElement + Web Audio API 10-band EQ + AnalyserNode FFT,
+ *   binding `waiting`, `playing`, `timeupdate`, `pause`, `ended`, and `error` directly to state.
+ * - Preview mode (`playPreviewUrl`) is strictly isolated for 15s Hold-to-Preview ONLY.
  */
 class SonixAudioEngine {
   private ctx: AudioContext | null = null;
@@ -38,16 +47,21 @@ class SonixAudioEngine {
   private htmlAudio: HTMLAudioElement | null = null;
   private mediaSource: MediaElementAudioSourceNode | null = null;
   private nativePlayer: AudioPlayer | null = null;
+  private nativeStatusSub: { remove: () => void } | null = null;
   private nativeConfigured = false;
-  private progressListeners = new Set<ProgressListener>();
+  private statusListeners = new Set<StatusListener>();
 
   private currentTrack: Track | null = null;
   private isPlaying = false;
+  private isBuffering = false;
   private hasRealAudioStream = false;
+  private isPreviewActive = false;
+  private previewStopTimer: ReturnType<typeof setTimeout> | null = null;
+  private loadSequence = 0;
 
   // Extended DSP states
-  private vocalRemoverLevel = 0; // 0..1
-  private stereoBalance = 0; // -1..1
+  private vocalRemoverLevel = 0;
+  private stereoBalance = 0;
   private dspBypassed = false;
   private spatial8DTimer: ReturnType<typeof setInterval> | null = null;
   private spatial8DPhase = 0;
@@ -64,13 +78,15 @@ class SonixAudioEngine {
     playbackRate: 1.0,
   };
 
-  public subscribeProgress(fn: ProgressListener): () => void {
-    this.progressListeners.add(fn);
-    return () => this.progressListeners.delete(fn);
+  public subscribeStatus(fn: StatusListener): () => void {
+    this.statusListeners.add(fn);
+    return () => this.statusListeners.delete(fn);
   }
 
-  private emitProgress(pos: number, dur: number, playing: boolean) {
-    this.progressListeners.forEach((fn) => fn(pos, dur, playing));
+  private emitStatus(evt: PlaybackStatusEvent) {
+    this.isPlaying = evt.isPlaying;
+    this.isBuffering = evt.isBuffering;
+    this.statusListeners.forEach((fn) => fn(evt));
   }
 
   private ensureWebContext(): AudioContext | null {
@@ -186,26 +202,210 @@ class SonixAudioEngine {
     }
   }
 
-  public startTrack(track: Track) {
+  /**
+   * Starts playing a resolved full-length stream URL for `track`.
+   * Emits real `isBuffering`, `isPlaying`, `currentTime`, `duration`, `didJustFinish`, and `error` events.
+   */
+  public startTrack(track: Track, resolvedAudioUrl?: string) {
+    this.loadSequence += 1;
+    const seq = this.loadSequence;
     this.currentTrack = track;
-    this.isPlaying = true;
+    this.isPreviewActive = false;
     this.stopInternalSources();
 
-    const streamUrl = track.audioUrl;
+    const streamUrl = resolvedAudioUrl || track.localFileUri || track.audioUrl;
     this.hasRealAudioStream = Boolean(streamUrl);
 
     if (!streamUrl) {
+      this.emitStatus({
+        currentTime: 0,
+        duration: track.durationSec || 0,
+        isPlaying: false,
+        isBuffering: false,
+        didJustFinish: false,
+        error: 'No full-length audio stream available. Tap Auto-Heal to try another source.',
+      });
       return;
     }
 
+    this.emitStatus({
+      currentTime: 0,
+      duration: track.durationSec || 0,
+      isPlaying: false,
+      isBuffering: true,
+      didJustFinish: false,
+      error: null,
+    });
+
     if (Platform.OS === 'web') {
-      this.startWebAudioStream(streamUrl, track.durationSec);
+      this.startWebAudioStream(streamUrl, track.durationSec || 0, seq, false);
     } else {
-      void this.startNativeAudioStream(streamUrl);
+      void this.startNativeAudioStream(streamUrl, track.durationSec || 0, seq, false);
     }
   }
 
-  private startWebAudioStream(url: string, fallbackDuration: number) {
+  /**
+   * Strictly isolated 15-second Hold-to-Preview player (uses `track.previewUrl` ONLY).
+   */
+  public playPreviewUrl(url: string, maxSec = 15) {
+    if (!url) return;
+    this.loadSequence += 1;
+    const seq = this.loadSequence;
+    this.isPreviewActive = true;
+    this.stopInternalSources();
+    this.hasRealAudioStream = true;
+
+    this.emitStatus({
+      currentTime: 0,
+      duration: maxSec,
+      isPlaying: false,
+      isBuffering: true,
+      didJustFinish: false,
+      error: null,
+      isPreview: true,
+    });
+
+    if (Platform.OS === 'web') {
+      this.startWebAudioStream(url, maxSec, seq, true);
+    } else {
+      void this.startNativeAudioStream(url, maxSec, seq, true);
+    }
+
+    this.previewStopTimer = setTimeout(() => {
+      if (this.loadSequence === seq && this.isPreviewActive) {
+        this.pause();
+        this.isPreviewActive = false;
+      }
+    }, maxSec * 1000);
+  }
+
+  private attachWebAudioListeners(
+    audio: HTMLAudioElement,
+    fallbackDuration: number,
+    seq: number,
+    isPreview: boolean,
+    allowNoCorsRetry: boolean
+  ) {
+    const getDur = () =>
+      Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : fallbackDuration;
+
+    audio.onloadstart = () => {
+      if (this.htmlAudio !== audio || this.loadSequence !== seq) return;
+      this.emitStatus({
+        currentTime: audio.currentTime || 0,
+        duration: getDur(),
+        isPlaying: false,
+        isBuffering: true,
+        didJustFinish: false,
+        error: null,
+        isPreview,
+      });
+    };
+
+    audio.onwaiting = () => {
+      if (this.htmlAudio !== audio || this.loadSequence !== seq) return;
+      this.emitStatus({
+        currentTime: audio.currentTime || 0,
+        duration: getDur(),
+        isPlaying: !audio.paused,
+        isBuffering: true,
+        didJustFinish: false,
+        error: null,
+        isPreview,
+      });
+    };
+
+    audio.onplaying = () => {
+      if (this.htmlAudio !== audio || this.loadSequence !== seq) return;
+      this.emitStatus({
+        currentTime: audio.currentTime || 0,
+        duration: getDur(),
+        isPlaying: true,
+        isBuffering: false,
+        didJustFinish: false,
+        error: null,
+        isPreview,
+      });
+    };
+
+    audio.ontimeupdate = () => {
+      if (this.htmlAudio !== audio || this.loadSequence !== seq) return;
+      this.emitStatus({
+        currentTime: audio.currentTime || 0,
+        duration: getDur(),
+        isPlaying: !audio.paused,
+        isBuffering: false,
+        didJustFinish: false,
+        error: null,
+        isPreview,
+      });
+    };
+
+    audio.onpause = () => {
+      if (this.htmlAudio !== audio || this.loadSequence !== seq) return;
+      if (audio.ended) return;
+      this.emitStatus({
+        currentTime: audio.currentTime || 0,
+        duration: getDur(),
+        isPlaying: false,
+        isBuffering: false,
+        didJustFinish: false,
+        error: null,
+        isPreview,
+      });
+    };
+
+    audio.onended = () => {
+      if (this.htmlAudio !== audio || this.loadSequence !== seq) return;
+      this.emitStatus({
+        currentTime: getDur(),
+        duration: getDur(),
+        isPlaying: false,
+        isBuffering: false,
+        didJustFinish: true,
+        error: null,
+        isPreview,
+      });
+    };
+
+    audio.onerror = () => {
+      if (this.htmlAudio !== audio || this.loadSequence !== seq) return;
+      if (allowNoCorsRetry && audio.crossOrigin) {
+        const src = audio.src;
+        this.stopInternalSources();
+        const plain = new Audio();
+        plain.preload = 'auto';
+        plain.src = src;
+        plain.playbackRate = this.getEffectivePlaybackRate();
+        this.htmlAudio = plain;
+        this.attachWebAudioListeners(plain, fallbackDuration, seq, isPreview, false);
+        void plain.play().catch((err) => {
+          if (this.htmlAudio !== plain || this.loadSequence !== seq) return;
+          this.emitStatus({
+            currentTime: 0,
+            duration: fallbackDuration,
+            isPlaying: false,
+            isBuffering: false,
+            didJustFinish: false,
+            error: `Stream failed to load (${err instanceof Error ? err.message : 'Network/CORS error'}).`,
+            isPreview,
+          });
+        });
+        return;
+      }
+      this.emitStatus({
+        currentTime: 0,
+        duration: fallbackDuration,
+        isPlaying: false,
+        isBuffering: false,
+        didJustFinish: false,
+        error: 'Audio stream could not be played. Tap Auto-Heal to switch source.',
+        isPreview,
+      });
+    };
+  }
+
+  private startWebAudioStream(url: string, fallbackDuration: number, seq: number, isPreview: boolean) {
     if (typeof Audio === 'undefined') return;
     const ctx = this.ensureWebContext();
 
@@ -216,17 +416,7 @@ class SonixAudioEngine {
     audio.playbackRate = this.getEffectivePlaybackRate();
     this.htmlAudio = audio;
 
-    audio.ontimeupdate = () => {
-      if (this.htmlAudio !== audio) return;
-      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : fallbackDuration;
-      this.emitProgress(audio.currentTime || 0, dur, !audio.paused);
-    };
-
-    audio.onended = () => {
-      if (this.htmlAudio !== audio) return;
-      this.isPlaying = false;
-      this.emitProgress(0, fallbackDuration, false);
-    };
+    this.attachWebAudioListeners(audio, fallbackDuration, seq, isPreview, true);
 
     if (ctx && this.masterGain) {
       try {
@@ -237,39 +427,109 @@ class SonixAudioEngine {
       }
     }
 
-    audio.play().catch(() => {
-      if (this.htmlAudio === audio && audio.crossOrigin) {
+    audio.play().catch((err) => {
+      if (this.htmlAudio !== audio || this.loadSequence !== seq) return;
+      // Retry without crossOrigin if CORS header is missing on stream host
+      if (audio.crossOrigin) {
         this.stopInternalSources();
-        const fallbackAudio = new Audio(url);
+        const fallbackAudio = new Audio();
+        fallbackAudio.preload = 'auto';
+        fallbackAudio.src = url;
         fallbackAudio.playbackRate = this.getEffectivePlaybackRate();
         this.htmlAudio = fallbackAudio;
-        fallbackAudio.ontimeupdate = () => {
-          if (this.htmlAudio !== fallbackAudio) return;
-          const dur =
-            Number.isFinite(fallbackAudio.duration) && fallbackAudio.duration > 0
-              ? fallbackAudio.duration
-              : fallbackDuration;
-          this.emitProgress(fallbackAudio.currentTime || 0, dur, !fallbackAudio.paused);
-        };
-        void fallbackAudio.play().catch(() => {});
+        this.attachWebAudioListeners(fallbackAudio, fallbackDuration, seq, isPreview, false);
+        void fallbackAudio.play().catch((innerErr) => {
+          if (this.htmlAudio !== fallbackAudio || this.loadSequence !== seq) return;
+          const isAutoplay =
+            innerErr instanceof Error && /notallowed|gesture|autoplay/i.test(innerErr.message);
+          this.emitStatus({
+            currentTime: 0,
+            duration: fallbackDuration,
+            isPlaying: false,
+            isBuffering: false,
+            didJustFinish: false,
+            error: isAutoplay
+              ? 'Tap Play to start audio (browser autoplay protection).'
+              : 'Audio stream failed to start. Tap Auto-Heal to switch source.',
+            isPreview,
+          });
+        });
+      } else {
+        const isAutoplay = err instanceof Error && /notallowed|gesture|autoplay/i.test(err.message);
+        this.emitStatus({
+          currentTime: 0,
+          duration: fallbackDuration,
+          isPlaying: false,
+          isBuffering: false,
+          didJustFinish: false,
+          error: isAutoplay
+            ? 'Tap Play to start audio (browser autoplay protection).'
+            : 'Audio stream failed to start. Tap Auto-Heal to switch source.',
+          isPreview,
+        });
       }
     });
   }
 
-  private async startNativeAudioStream(url: string) {
+  private async startNativeAudioStream(url: string, fallbackDuration: number, seq: number, isPreview: boolean) {
     await this.ensureNativeAudioMode();
+    if (this.loadSequence !== seq) return;
+
     try {
-      const player = createAudioPlayer({ uri: url });
-      player.setPlaybackRate(this.getEffectivePlaybackRate());
-      player.play();
+      const player = createAudioPlayer({ uri: url }, { updateInterval: 250 });
       this.nativePlayer = player;
-    } catch {
+
+      this.nativeStatusSub = player.addListener('playbackStatusUpdate', (status: AudioStatus) => {
+        if (this.nativePlayer !== player || this.loadSequence !== seq) return;
+        const dur =
+          typeof status.duration === 'number' && Number.isFinite(status.duration) && status.duration > 0
+            ? status.duration
+            : fallbackDuration;
+        const pos =
+          typeof status.currentTime === 'number' && Number.isFinite(status.currentTime)
+            ? status.currentTime
+            : 0;
+        const buffering = Boolean(status.isBuffering || (!status.isLoaded && !status.didJustFinish));
+
+        this.emitStatus({
+          currentTime: pos,
+          duration: dur,
+          isPlaying: Boolean(status.playing),
+          isBuffering: buffering,
+          didJustFinish: Boolean(status.didJustFinish),
+          error: null,
+          isPreview,
+        });
+      });
+
+      try {
+        player.setPlaybackRate(this.getEffectivePlaybackRate());
+      } catch {
+        // ignore rate failure prior to load
+      }
+      player.play();
+    } catch (err) {
+      if (this.loadSequence !== seq) return;
       this.nativePlayer = null;
+      this.emitStatus({
+        currentTime: 0,
+        duration: fallbackDuration,
+        isPlaying: false,
+        isBuffering: false,
+        didJustFinish: false,
+        error: `Native audio failed: ${err instanceof Error ? err.message : 'Stream unreachable'}`,
+        isPreview,
+      });
     }
   }
 
   public pause() {
     this.isPlaying = false;
+    this.isBuffering = false;
+    if (this.previewStopTimer) {
+      clearTimeout(this.previewStopTimer);
+      this.previewStopTimer = null;
+    }
     if (this.htmlAudio) {
       try {
         this.htmlAudio.pause();
@@ -284,15 +544,32 @@ class SonixAudioEngine {
         // ignore
       }
     }
+    const snap = this.getCurrentNativeTime();
+    this.emitStatus({
+      currentTime: snap?.currentTime ?? 0,
+      duration: snap?.duration ?? this.currentTrack?.durationSec ?? 0,
+      isPlaying: false,
+      isBuffering: false,
+      didJustFinish: false,
+      error: null,
+    });
   }
 
   public resume() {
     if (!this.currentTrack) return;
-    this.isPlaying = true;
     if (Platform.OS === 'web') {
       this.ensureWebContext();
-      if (this.htmlAudio) {
-        void this.htmlAudio.play().catch(() => {});
+      if (this.htmlAudio && this.htmlAudio.src) {
+        void this.htmlAudio.play().catch(() => {
+          this.emitStatus({
+            currentTime: this.htmlAudio?.currentTime || 0,
+            duration: this.currentTrack?.durationSec || 0,
+            isPlaying: false,
+            isBuffering: false,
+            didJustFinish: false,
+            error: 'Tap Play again or use Auto-Heal to reload stream.',
+          });
+        });
         return;
       }
     } else if (this.nativePlayer) {
@@ -300,10 +577,23 @@ class SonixAudioEngine {
         this.nativePlayer.play();
         return;
       } catch {
-        // restart below
+        // fall through to full restart below
       }
     }
     this.startTrack(this.currentTrack);
+  }
+
+  public stop() {
+    this.loadSequence += 1;
+    this.stopInternalSources();
+    this.emitStatus({
+      currentTime: 0,
+      duration: this.currentTrack?.durationSec || 0,
+      isPlaying: false,
+      isBuffering: false,
+      didJustFinish: false,
+      error: null,
+    });
   }
 
   public seekTo(sec: number) {
@@ -331,7 +621,7 @@ class SonixAudioEngine {
         duration:
           Number.isFinite(this.htmlAudio.duration) && this.htmlAudio.duration > 0
             ? this.htmlAudio.duration
-            : this.currentTrack?.durationSec || 180,
+            : this.currentTrack?.durationSec || 0,
       };
     }
     if (this.nativePlayer && typeof this.nativePlayer.currentTime === 'number') {
@@ -340,7 +630,7 @@ class SonixAudioEngine {
         duration:
           this.nativePlayer.duration > 0
             ? this.nativePlayer.duration
-            : this.currentTrack?.durationSec || 180,
+            : this.currentTrack?.durationSec || 0,
       };
     }
     return null;
@@ -350,12 +640,25 @@ class SonixAudioEngine {
     return this.hasRealAudioStream;
   }
 
+  public isCurrentlyBuffering(): boolean {
+    return this.isBuffering;
+  }
+
   private stopInternalSources() {
+    if (this.previewStopTimer) {
+      clearTimeout(this.previewStopTimer);
+      this.previewStopTimer = null;
+    }
     if (this.htmlAudio) {
       try {
         this.htmlAudio.pause();
+        this.htmlAudio.onloadstart = null;
+        this.htmlAudio.onwaiting = null;
+        this.htmlAudio.onplaying = null;
         this.htmlAudio.ontimeupdate = null;
+        this.htmlAudio.onpause = null;
         this.htmlAudio.onended = null;
+        this.htmlAudio.onerror = null;
         this.htmlAudio.src = '';
       } catch {
         // ignore
@@ -369,6 +672,14 @@ class SonixAudioEngine {
         // ignore
       }
       this.mediaSource = null;
+    }
+    if (this.nativeStatusSub) {
+      try {
+        this.nativeStatusSub.remove();
+      } catch {
+        // ignore
+      }
+      this.nativeStatusSub = null;
     }
     if (this.nativePlayer) {
       try {
@@ -395,7 +706,6 @@ class SonixAudioEngine {
     this.applyEffectiveRate();
   }
 
-  /** Karaoke / Sing-Along mid-band vocal attenuation (0.0 = original, 1.0 = max vocal cut) */
   public setVocalRemover(level01: number) {
     this.vocalRemoverLevel = Math.max(0, Math.min(1, level01));
     if (this.vocalNotchFilter) {
@@ -467,11 +777,9 @@ class SonixAudioEngine {
     this.setStereoBalance(this.stereoBalance);
   }
 
-  /** Maps 4-Stem DJ toggles (Vocals/Drums/Bass/Synth) to real frequency-band filters */
   public setStemLevels(stems: { vocals: boolean; drums: boolean; bass: boolean; synth: boolean }) {
     this.ensureWebContext();
     if (this.eqFilters.length === EQ_FREQUENCIES.length) {
-      // Bass -> 32, 64 Hz | Drums -> 125, 250 Hz | Vocals -> 500, 1k, 2k Hz | Synth -> 4k, 8k, 16k Hz
       const next = [
         stems.bass ? this.eqState.bands[0] : -18,
         stems.bass ? this.eqState.bands[1] : -18,
@@ -490,7 +798,6 @@ class SonixAudioEngine {
     }
   }
 
-  /** One-tap DJ Build-Up -> Drop resonant filter sweep */
   public triggerDropBuildUp() {
     const ctx = this.ensureWebContext();
     if (!ctx || !this.fxFilter) return;
@@ -501,7 +808,6 @@ class SonixAudioEngine {
     this.fxFilter.frequency.exponentialRampToValueAtTime(520, now + 1.4);
     this.fxFilter.Q.setValueAtTime(1.2, now);
     this.fxFilter.Q.linearRampToValueAtTime(10.5, now + 1.4);
-    // Drop slam back to full spectrum!
     this.fxFilter.frequency.setValueAtTime(18000, now + 1.55);
     this.fxFilter.Q.setValueAtTime(1.1, now + 1.55);
   }
@@ -515,7 +821,6 @@ class SonixAudioEngine {
     this.fxFilter.Q.setTargetAtTime(q, ctx.currentTime, 0.03);
   }
 
-  /** Crisp Musician Metronome Click */
   public triggerMetronomeTick(accent = false) {
     const ctx = this.ensureWebContext();
     if (!ctx || !this.masterGain) return;
@@ -532,7 +837,6 @@ class SonixAudioEngine {
     osc.stop(now + 0.06);
   }
 
-  /** Pure Chromatic Reference Note Tone (for Guitar / Vocal Tuner) */
   public playTunerReferenceTone(freqHz: number) {
     const ctx = this.ensureWebContext();
     if (!ctx || !this.masterGain) return;
@@ -549,7 +853,6 @@ class SonixAudioEngine {
     osc.stop(now + 1.15);
   }
 
-  /** Low-latency Web Audio Synthesizer for DJ Studio 16 Sampler Pads */
   public triggerSamplerPad(padIndex: number) {
     const ctx = this.ensureWebContext();
     if (!ctx || !this.masterGain) return;

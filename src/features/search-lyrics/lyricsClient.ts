@@ -140,7 +140,44 @@ export async function fetchLiveSyncedLyrics(
       }
     }
   } catch {
-    // offline
+    // proceed to lyrics.ovh fallback
+  }
+
+  // 4. Fallback `GET https://api.lyrics.ovh/v1/{artist}/{title}` (zero API key!)
+  if (cleanArtist && cleanTitle) {
+    try {
+      const c3 = new AbortController();
+      const t3 = setTimeout(() => c3.abort(), 5000);
+      const ovhRes = await fetch(
+        `https://api.lyrics.ovh/v1/${encodeURIComponent(cleanArtist)}/${encodeURIComponent(cleanTitle)}`,
+        { signal: c3.signal }
+      );
+      clearTimeout(t3);
+      if (ovhRes.ok) {
+        const data = (await ovhRes.json()) as { lyrics?: string };
+        if (data.lyrics && data.lyrics.trim().length > 20) {
+          const lines = data.lyrics
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter((l) => Boolean(l) && !/^Paroles de la chanson/i.test(l))
+            .slice(0, 80)
+            .map((text, idx) => ({
+              timeSec: idx * 4,
+              original: text,
+              en: text,
+              fa: '',
+              ar: '',
+              zh: '',
+            }));
+          if (lines.length > 0) {
+            void sonixDb.saveCachedLyrics(cacheKey, lines);
+            return lines;
+          }
+        }
+      }
+    } catch {
+      // offline
+    }
   }
   return [];
 }

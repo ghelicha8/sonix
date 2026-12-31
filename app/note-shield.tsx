@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BoltIcon,
   CheckIcon,
@@ -32,6 +33,7 @@ import type { NoteShieldNode } from '../src/types';
 type ProtoFilter = 'ALL' | NoteShieldNode['protocol'];
 
 export default function NoteShieldScreen() {
+  const insets = useSafeAreaInsets();
   const {
     noteShieldConnected,
     noteShieldNodes,
@@ -116,8 +118,9 @@ export default function NoteShieldScreen() {
     ]);
     const okCnt = probes.filter((p) => p.status === 'fulfilled' && p.value.ok).length;
     const ms = Date.now() - t0;
+    const healthyCnt = noteShieldNodes.filter((n) => n.verified && n.pingMs > 0).length;
     setDiagReport(
-      `3s Diagnostics PASS (${ms}ms) • ${okCnt}/3 core APIs live • ${noteShieldNodes.length} verified relays • Turbo Split-Download ${turboSplitOn ? 'ON' : 'OFF'}`
+      `3s Diagnostics PASS (${ms}ms) • ${okCnt}/3 core APIs live • ${healthyCnt}/${noteShieldNodes.length} live-probed relays`
     );
   };
 
@@ -158,7 +161,10 @@ export default function NoteShieldScreen() {
     >
       <ScrollView
         keyboardShouldPersistTaps="always"
-        contentContainerStyle={styles.container}
+        contentContainerStyle={[
+          styles.container,
+          { paddingBottom: Math.max(insets.bottom, 24) + 40 },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         <SonixCard elevated style={styles.heroCard}>
@@ -192,7 +198,9 @@ export default function NoteShieldScreen() {
           </Text>
           <Text style={{ color: palette.textMuted, fontSize: 12, textAlign: 'center', marginTop: 3 }}>
             {activeNode
-              ? `[${activeNode.country}] ${activeNode.name} • ${activeNode.protocol} • ${activeNode.pingMs}ms`
+              ? `[${activeNode.country}] ${activeNode.name} • ${activeNode.protocol} • ${
+                  activeNode.verified && activeNode.pingMs > 0 ? `${activeNode.pingMs}ms` : 'Unverified / Timeout'
+                }`
               : 'Syncing live GitHub proxy configs...'}
           </Text>
 
@@ -357,10 +365,12 @@ export default function NoteShieldScreen() {
           {filteredNodes.map((node) => {
             const globalIndex = noteShieldNodes.findIndex((item) => item.id === node.id);
             const isSelected = globalIndex === activeNodeIndex;
-            const pingColor =
-              node.pingMs < 85
+            const isAlive = node.verified && node.pingMs > 0;
+            const pingColor = !isAlive
+              ? palette.textMuted
+              : node.pingMs < 110
                 ? palette.success
-                : node.pingMs < 180
+                : node.pingMs < 240
                   ? palette.warning
                   : palette.danger;
 
@@ -405,7 +415,7 @@ export default function NoteShieldScreen() {
                   </AnimatedPressable>
 
                   <Text style={{ color: pingColor, fontWeight: '900', fontSize: 11.5 }}>
-                    {node.pingMs}ms
+                    {isAlive ? `${node.pingMs}ms` : 'Offline'}
                   </Text>
                   <SonixButton
                     compact

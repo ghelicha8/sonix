@@ -114,7 +114,7 @@ async function fetchItunesTopViralSongs(limit = 12): Promise<Track[]> {
           platform: 'instagram',
           coverColors: ['#DB2777', '#EC4899', '#F59E0B'],
           coverImage,
-          audioUrl: audioEnclosure,
+          previewUrl: audioEnclosure,
           externalUrl,
           offlineDownloaded: false,
           keepForever: false,

@@ -38,11 +38,12 @@ export function SonixCard({
   elevated?: boolean;
   onPress?: () => void;
 }) {
-  const { palette, uiStyle, uiStyleDesc, formFactor, morphTransitionCss } = useSonixTheme();
+  const { palette, uiStyle, uiStyleDesc, effects, formFactor, morphTransitionCss } = useSonixTheme();
   const tokens = getSurfaceTokens(uiStyle, palette, {
     variant: 'card',
     elevated,
     allowHeavyBlur: formFactor.allowRealtimeBlur,
+    effects,
   });
 
   const combined = [
@@ -56,7 +57,7 @@ export function SonixCard({
 
   const innerContent = (
     <>
-      {uiStyleDesc.supportsHardwareLed && (
+      {uiStyleDesc.supportsRetroVinyl && (
         <View style={styles.hardwareHeaderStrip} pointerEvents="none">
           <View style={styles.rackScrew} />
           <View style={styles.ledBar}>
@@ -67,16 +68,29 @@ export function SonixCard({
           <View style={styles.rackScrew} />
         </View>
       )}
-      {uiStyleDesc.supportsSketchFrame && (
+      {uiStyleDesc.supportsCyberGlow && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 14,
+            right: 14,
+            height: 2,
+            backgroundColor: palette.primary,
+            opacity: 0.65,
+          }}
+        />
+      )}
+      {uiStyleDesc.supportsDreamyAura && (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <Svg width="100%" height="100%" viewBox="0 0 300 120" preserveAspectRatio="none">
             <Path
-              d="M6 12 C 45 4, 240 6, 294 10 C 298 48, 293 92, 295 112 C 235 117, 62 114, 7 113 C 3 76, 8 34, 6 12 Z"
+              d="M0 10 Q 150 28 300 6"
               fill="none"
-              stroke={palette.primary}
-              strokeOpacity={0.35}
-              strokeWidth={1.6}
-              strokeDasharray="6 4"
+              stroke={palette.accent}
+              strokeOpacity={0.22}
+              strokeWidth={1.5}
             />
           </Svg>
         </View>
@@ -120,10 +134,11 @@ export function SonixButton({
   textStyle?: StyleProp<TextStyle>;
   stopPropagation?: boolean;
 }) {
-  const { palette, uiStyle, formFactor, morphTransitionCss } = useSonixTheme();
+  const { palette, uiStyle, effects, typography, formFactor, morphTransitionCss } = useSonixTheme();
   const tokens = getSurfaceTokens(uiStyle, palette, {
     variant: active ? 'active' : 'button',
     allowHeavyBlur: formFactor.allowRealtimeBlur,
+    effects,
   });
 
   return (
@@ -147,7 +162,15 @@ export function SonixButton({
         <Text
           style={[
             styles.buttonLabel,
-            compact && { fontSize: 12 },
+            {
+              fontSize: Math.round((compact ? 12 : 13.5) * typography.fontScale),
+              fontFamily:
+                typography.fontFamily === 'Serif'
+                  ? 'serif'
+                  : typography.fontFamily === 'Monospace'
+                    ? 'monospace'
+                    : undefined,
+            },
             { color: active ? palette.textOnPrimary : palette.text },
             textStyle,
           ]}
@@ -176,10 +199,11 @@ export function SonixPill({
   icon?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
-  const { palette, uiStyle, formFactor, morphTransitionCss } = useSonixTheme();
+  const { palette, uiStyle, effects, typography, formFactor, morphTransitionCss } = useSonixTheme();
   const tokens = getSurfaceTokens(uiStyle, palette, {
     variant: active ? 'active' : 'pill',
     allowHeavyBlur: formFactor.allowRealtimeBlur,
+    effects,
   });
 
   return (
@@ -200,7 +224,10 @@ export function SonixPill({
       <Text
         style={[
           styles.pillLabel,
-          { color: active ? palette.textOnPrimary : palette.text },
+          {
+            fontSize: Math.round(12.5 * typography.fontScale),
+            color: active ? palette.textOnPrimary : palette.text,
+          },
         ]}
         numberOfLines={1}
       >
@@ -242,8 +269,7 @@ export function SonixToggle({
     outputRange: [2, 24],
   });
 
-  const isBrutal = uiStyle === 'neo-brutalism';
-  const isHardware = uiStyle === 'skeuomorphic-hardware';
+  const isSharp = uiStyle === 'cyberpunk' || uiStyle === 'retro-vintage';
 
   return (
     <AnimatedPressable
@@ -255,15 +281,9 @@ export function SonixToggle({
         Platform.OS === 'web' ? (morphTransitionCss as unknown as ViewStyle) : null,
         {
           backgroundColor: value ? palette.primary : palette.surfaceElevated,
-          borderColor: isBrutal
-            ? palette.isDark
-              ? '#FFFFFF'
-              : '#000000'
-            : value
-              ? palette.primary
-              : palette.border,
-          borderWidth: isBrutal ? 2.5 : 1.5,
-          borderRadius: isHardware || isBrutal ? 6 : 999,
+          borderColor: value ? palette.primary : palette.border,
+          borderWidth: uiStyle === 'cyberpunk' ? 2 : 1.5,
+          borderRadius: isSharp ? 6 : 999,
         },
       ]}
     >
@@ -272,7 +292,7 @@ export function SonixToggle({
           styles.toggleKnob,
           {
             backgroundColor: value ? palette.textOnPrimary : palette.text,
-            borderRadius: isHardware || isBrutal ? 4 : 999,
+            borderRadius: isSharp ? 4 : 999,
             transform: [{ translateX }],
           },
         ]}
@@ -312,6 +332,8 @@ export function SonixSlider({
     onChange(Math.max(min, Math.min(max, next)));
   };
 
+  const isSharp = uiStyle === 'cyberpunk' || uiStyle === 'retro-vintage';
+
   return (
     <View style={{ width: '100%' }}>
       {(label || valueLabel) && (
@@ -330,7 +352,7 @@ export function SonixSlider({
           {
             backgroundColor: palette.surfaceElevated,
             borderColor: palette.border,
-            borderRadius: uiStyle === 'neo-brutalism' || uiStyle === 'skeuomorphic-hardware' ? 4 : 999,
+            borderRadius: isSharp ? 4 : 999,
           },
         ]}
       >
@@ -340,7 +362,7 @@ export function SonixSlider({
             {
               width: `${pct * 100}%`,
               backgroundColor: palette.primary,
-              borderRadius: uiStyle === 'neo-brutalism' ? 2 : 999,
+              borderRadius: isSharp ? 3 : 999,
             },
           ]}
         />

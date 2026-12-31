@@ -187,6 +187,37 @@ export default function LibraryScreen() {
       ]}
       showsVerticalScrollIndicator={false}
     >
+      {/* 1-Tap Phone & Telegram Music Storage Permission Banner when not scanned yet */}
+      {tracks.filter((tr) => tr.platform === 'local' || tr.platform === 'telegram').length === 0 && (
+        <SonixCard elevated style={{ borderColor: '#229ED9', gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <TelegramPlaneIcon size={18} color="#229ED9" />
+            <Text style={{ color: palette.text, fontWeight: '900', fontSize: 13.5, flex: 1 }}>
+              Import Phone & Telegram Music Automatically
+            </Text>
+          </View>
+          <Text style={{ color: palette.textMuted, fontSize: 12, lineHeight: 17 }}>
+            Grant Android Music & Audio permission once to automatically index Download/, Music/, Download/Telegram/, and Music/Telegram/ (up to 1,000 tracks) — or pick Telegram's Android/data folder via SAF.
+          </Text>
+          <View style={[styles.rowGap, isRTL && { flexDirection: 'row-reverse' }]}>
+            <SonixButton
+              label={isScanningLocal ? 'Scanning...' : 'Scan Phone & Telegram'}
+              active
+              compact
+              icon={<FolderMusicIcon size={14} color={palette.textOnPrimary} />}
+              onPress={() => void handleScanDevice()}
+              style={{ flex: 1 }}
+            />
+            <SonixButton
+              label="Telegram SAF"
+              compact
+              icon={<TelegramPlaneIcon size={14} color="#229ED9" />}
+              onPress={() => void handleSafTelegram()}
+            />
+          </View>
+        </SonixCard>
+      )}
+
       {/* Prominent Action Header: + New Playlist & Scan Device Audio */}
       <View style={[styles.rowGap, isRTL && { flexDirection: 'row-reverse' }]}>
         <SonixButton

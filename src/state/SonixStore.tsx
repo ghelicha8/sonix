@@ -2,6 +2,12 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { Linking } from 'react-native';
 import { INITIAL_SYNCED_DEVICES } from '../data/catalog';
 import { sonixDb } from '../db/sonixDatabase';
+import {
+  clearResolvedStreamCache,
+  isShortPreviewUrl,
+  resolveFullTrackStream,
+  type ResolvedFullStream,
+} from '../features/aggregator/fullStreamResolver';
 import { fetchInstagramTrendingReelsLive } from '../features/aggregator/instagramTrending';
 import {
   exportPodcastsToOpml,
@@ -17,7 +23,6 @@ import {
   syncSpotifyLikeTrack,
   syncSpotifyUserLibrary,
 } from '../features/aggregator/spotifyClient';
-import { resolveYouTubeStreamUrls } from '../features/aggregator/youtubeClient';
 import {
   parseIncomingSharedAudioUri,
   requestAndroid11TelegramFolderAccess,
@@ -34,6 +39,7 @@ import {
   fetchLiveSyncedLyrics,
   translateTextLive,
 } from '../features/search-lyrics/lyricsClient';
+import { fetchCompleteArtistDiscography } from '../features/search-lyrics/omnisearch';
 import {
   checkForGitHubReleaseUpdate,
   downloadAndInstallAndroidApk,
@@ -57,7 +63,9 @@ import type {
   Artist,
   AudioBookmark,
   AudioEqState,
+  ColorThemeId,
   ContentLanguage,
+  CustomPalette,
   LyricLine,
   NoteShieldNode,
   NotificationItem,
@@ -68,6 +76,7 @@ import type {
   SonixSettings,
   SyncedDevice,
   Track,
+  UIStyleId,
   VocabItem,
 } from '../types';
 
@@ -78,6 +87,93 @@ const KV_VOCAB = 'sonix.vocab.v4';
 const KV_QUOTES = 'sonix.quotes.v4';
 const KV_BOOKMARKS = 'sonix.bookmarks.v4';
 
+const VALID_UI_STYLES: UIStyleId[] = [
+  'minimalism',
+  'cyberpunk',
+  'neumorphism',
+  'retro-vintage',
+  'gradient-ui',
+  'liquid-ui',
+  'dreamy-fantasy',
+  'modern-ios',
+];
+
+const VALID_COLOR_THEMES: ColorThemeId[] = [
+  'midnight-black',
+  'ocean-blue',
+  'electric-purple',
+  'cyber-neon',
+  'sunset-orange',
+  'rose-pink',
+  'emerald-green',
+  'champagne-gold',
+  'lavender-dream',
+  'arctic-ice',
+  'cherry-red',
+  'forest-green',
+  'monochrome',
+  'solar-yellow',
+  'deep-burgundy',
+  'aurora',
+];
+
+export function migrateLegacyUIStyle(raw?: string): UIStyleId {
+  if (raw && (VALID_UI_STYLES as string[]).includes(raw)) return raw as UIStyleId;
+  switch (raw) {
+    case 'glassmorphism':
+    case 'apple-cupertino':
+    case 'material-you':
+      return 'modern-ios';
+    case 'plasma-glow':
+    case 'neo-brutalism':
+      return 'cyberpunk';
+    case 'claymorphism':
+    case 'bento-grid':
+      return 'liquid-ui';
+    case 'skeuomorphic-hardware':
+      return 'retro-vintage';
+    case 'spatial-3d':
+      return 'dreamy-fantasy';
+    case 'minimal-typography':
+    case 'amoled-pure':
+      return 'minimalism';
+    default:
+      return 'modern-ios';
+  }
+}
+
+export function migrateLegacyColorTheme(raw?: string): ColorThemeId {
+  if (raw && (VALID_COLOR_THEMES as string[]).includes(raw)) return raw as ColorThemeId;
+  switch (raw) {
+    case 'crystal-neon':
+    case 'cyber-violet':
+      return 'cyber-neon';
+    case 'obsidian-gold':
+      return 'champagne-gold';
+    case 'crimson-velvet':
+      return 'deep-burgundy';
+    case 'emerald-matrix':
+      return 'emerald-green';
+    case 'sunset-amber':
+      return 'sunset-orange';
+    case 'crisp-light':
+    case 'nordic-frost':
+      return 'arctic-ice';
+    case 'ocean-abyss':
+      return 'ocean-blue';
+    case 'sakura-bloom':
+      return 'rose-pink';
+    case 'solar-eclipse':
+      return 'solar-yellow';
+    case 'tokyo-midnight':
+      return 'electric-purple';
+    case 'amoled-pitch':
+      return 'midnight-black';
+    default:
+      return 'cyber-neon';
+  }
+}
+
 export const DEFAULT_SETTINGS: SonixSettings = {
   uiLanguage: 'en',
   contentLanguage: 'original',
@@ -85,8 +181,26 @@ export const DEFAULT_SETTINGS: SonixSettings = {
   showPinyinRomanization: true,
   autoTranslate4OnDownload: true,
 
-  uiStyle: 'glassmorphism',
-  colorTheme: 'crystal-neon',
+  uiStyle: 'modern-ios',
+  colorTheme: 'cyber-neon',
+  activeCustomPaletteId: null,
+  customPalettes: [],
+  themeEffects: {
+    appearanceMode: 'dark',
+    dynamicAccentEffects: true,
+    backgroundAnimations: true,
+    blurIntensity: 68,
+    shadowIntensity: 55,
+    cornerRadiusScale: 1.0,
+    transparencyLevel: 65,
+    animationIntensity: 'rich',
+  },
+  typography: {
+    fontFamily: 'System',
+    fontScale: 1.0,
+    fontWeightBias: 'medium',
+    textDensity: 'comfortable',
+  },
   dynamicCoverTheme: false,
   autoThemeSchedule: false,
   appIconVariant: 'crystal-3d',
@@ -185,16 +299,26 @@ interface SonixStoreValue {
   runLiveSearch: (
     query: string,
     platform?: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' | 'instagram'
-  ) => Promise<{ tracks: Track[]; artists: Artist[]; podcasts: PodcastShow[] }>;
+  ) => Promise<{ topArtist: Artist | null; tracks: Track[]; artists: Artist[]; podcasts: PodcastShow[] }>;
+  loadArtistDiscography: (artist: Artist) => Promise<{
+    enrichedArtist: Artist;
+    allTracks: Track[];
+    topTracks: Track[];
+    musicVideos: Track[];
+    sourcesLoaded: string[];
+  }>;
   scanLocalDeviceAudio: () => Promise<string>;
   scanTelegramMusic: () => Promise<string>;
   grantTelegramSafFolder: () => Promise<string>;
   connectSpotifyPKCE: (clientId: string) => Promise<{ ok: boolean; message: string }>;
   syncSpotifyAccount: () => Promise<string>;
 
-  // Player controls
+  // Player controls (100% bound to real audioEngine callbacks — ZERO fake timers!)
   currentTrack: Track | null;
   isPlaying: boolean;
+  isBuffering: boolean;
+  playbackError: string | null;
+  resolvedStreamSource: ResolvedFullStream['source'] | null;
   positionSec: number;
   shuffleEnabled: boolean;
   repeatMode: RepeatMode;
@@ -203,6 +327,7 @@ interface SonixStoreValue {
   floatingLyricsOpen: boolean;
   setFloatingLyricsOpen: (open: boolean) => void;
   playTrack: (track: Track) => void;
+  autoHealCurrentTrack: () => Promise<void>;
   togglePlayPause: () => void;
   nextTrack: () => void;
   prevTrack: () => void;
@@ -256,9 +381,13 @@ interface SonixStoreValue {
   saveVocabWord: (word: string, translation: string, lang: ContentLanguage) => void;
   saveLyricQuote: (text: string) => void;
 
-  // Settings & EQ
+  // Settings, Theme Engine Custom Palettes & EQ
   settings: SonixSettings;
   updateSettings: (patch: Partial<SonixSettings>) => void;
+  saveCustomPalette: (palette: CustomPalette, activateNow?: boolean) => void;
+  deleteCustomPalette: (paletteId: string) => void;
+  duplicateCustomPalette: (paletteId: string) => CustomPalette | null;
+  resetThemeToDefaults: () => void;
   eqState: AudioEqState;
   updateEq: (patch: Partial<AudioEqState>) => void;
   applyEqPreset: (preset: AudioEqState['preset']) => void;
@@ -326,6 +455,9 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
 
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [resolvedStreamSource, setResolvedStreamSource] = useState<ResolvedFullStream['source'] | null>(null);
   const [positionSec, setPositionSec] = useState(0);
   const [shuffleEnabled, setShuffleEnabled] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
@@ -357,7 +489,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
   const [lastSyncMessage, setLastSyncMessage] = useState<string | null>(null);
   const [simulatedPosture, setSimulatedPosture] = useState<'normal' | 'flex-tabletop' | 'tv-leanback'>('normal');
 
-  const previewTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const playRequestIdRef = useRef(0);
   const hydratedLiveRef = useRef(false);
 
   const currentTrack = useMemo(
@@ -377,7 +509,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     return Array.from(merged.values());
   }, [followedArtists, discoveredArtists]);
 
-  // 1. Hydrate ALL persisted relational tables from SQLite on cold start!
+  // 1. Hydrate ALL persisted relational tables from SQLite on cold start (with safe legacy theme migration!)
   useEffect(() => {
     let active = true;
     (async () => {
@@ -415,7 +547,17 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         setSubscribedPodcasts(dbPodcasts.map((p) => ({ ...p, subscribed: true })));
 
         if (rawSettings) {
-          setSettings((prev) => ({ ...prev, ...JSON.parse(rawSettings) }));
+          const parsed = JSON.parse(rawSettings) as Partial<SonixSettings>;
+          setSettings((prev) => ({
+            ...prev,
+            ...parsed,
+            uiStyle: migrateLegacyUIStyle(parsed.uiStyle),
+            colorTheme: migrateLegacyColorTheme(parsed.colorTheme),
+            themeEffects: { ...prev.themeEffects, ...(parsed.themeEffects || {}) },
+            typography: { ...prev.typography, ...(parsed.typography || {}) },
+            subtitle: { ...prev.subtitle, ...(parsed.subtitle || {}) },
+            customPalettes: Array.isArray(parsed.customPalettes) ? parsed.customPalettes : prev.customPalettes,
+          }));
         }
         if (rawFavs) setFavoriteIds(JSON.parse(rawFavs));
         if (rawPinned) setPinnedIds(JSON.parse(rawPinned));
@@ -427,9 +569,19 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
           const dlMap = new Map(dbDownloads.map((d) => [d.trackId, d]));
           const restored = dbCachedTracks.map((tr) => {
             const dl = dlMap.get(tr.id);
+            // Strip any stale cached 30s preview URLs out of audioUrl so fullStreamResolver fetches full audio!
+            const sanitizedAudioUrl = isShortPreviewUrl(tr.audioUrl) ? undefined : tr.audioUrl;
+            const preservedPreview = tr.previewUrl || (isShortPreviewUrl(tr.audioUrl) ? tr.audioUrl : undefined);
             return dl
-              ? { ...tr, offlineDownloaded: true, localFileUri: dl.localUri, keepForever: dl.keepForever }
-              : tr;
+              ? {
+                  ...tr,
+                  audioUrl: dl.localUri || sanitizedAudioUrl,
+                  previewUrl: preservedPreview,
+                  offlineDownloaded: true,
+                  localFileUri: dl.localUri,
+                  keepForever: dl.keepForever,
+                }
+              : { ...tr, audioUrl: sanitizedAudioUrl, previewUrl: preservedPreview };
           });
           setTracks((prev) => {
             const existing = new Set(prev.map((t) => t.id));
@@ -467,26 +619,39 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
       const map = new Map<string, Artist>();
       for (const a of prev) map.set(a.id, a);
       for (const a of incoming) {
-        if (!map.has(a.id)) map.set(a.id, a);
+        const existing = map.get(a.id);
+        map.set(
+          a.id,
+          existing
+            ? {
+                ...existing,
+                ...a,
+                avatarImage: a.avatarImage || existing.avatarImage,
+                deezerArtistId: a.deezerArtistId || existing.deezerArtistId,
+                soundcloudUserId: a.soundcloudUserId || existing.soundcloudUserId,
+                spotifyArtistId: a.spotifyArtistId || existing.spotifyArtistId,
+                channelId: a.channelId || existing.channelId,
+              }
+            : a
+        );
       }
       return Array.from(map.values());
     });
   }, []);
 
-  // 2. Hydrate REAL Top / Trending Podcasts (iTunes RSS directory — zero API key!)
+  // 2. Hydrate REAL Top / Trending Podcasts (iTunes RSS + Persian/regional discovery — zero API key!)
   const refreshTrendingPodcasts = useCallback(async () => {
-    const cc = settings.uiLanguage === 'zh' ? 'cn' : 'us';
-    const top = await fetchTopPodcastShowsLive(cc, 16);
+    const cc = settings.uiLanguage === 'fa' ? 'fa' : settings.uiLanguage === 'zh' ? 'cn' : 'us';
+    const top = await fetchTopPodcastShowsLive(cc, 25);
     if (top.length > 0) {
       setTrendingPodcasts(top);
-      // Pre-load latest episodes from #1 trending podcast so user gets live playable episodes immediately
       const topRss = await fetchPodcastEpisodesFromRss(top[0].feedUrl, top[0]);
       if (topRss.episodes.length > 0) {
         setPodcastEpisodesByFeed((prev) => ({ ...prev, [top[0].feedUrl]: topRss.episodes }));
         mergeTracksAndCache(topRss.episodes.slice(0, 4), false);
       }
     } else {
-      const fallbackSearch = await searchPodcastShowsLive('technology music science', 12);
+      const fallbackSearch = await searchPodcastShowsLive('technology music science', 16);
       if (fallbackSearch.length > 0) setTrendingPodcasts(fallbackSearch);
     }
   }, [settings.uiLanguage, mergeTracksAndCache]);
@@ -496,7 +661,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     setLiveCatalogStatus('loading');
     try {
       const [scRes, spRes, ytRes] = await Promise.allSettled([
-        searchSoundCloudLive(undefined, 6),
+        searchSoundCloudLive(undefined, 8),
         searchSpotifyAndCatalogLive('The Weeknd', settings.spotifyAccessToken, 6),
         searchYouTubeMusicLive('Daft Punk music', 6),
       ]);
@@ -518,8 +683,8 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         mergeArtists(incomingArtists);
         if (!hydratedLiveRef.current) {
           hydratedLiveRef.current = true;
-          const firstPlayable = incomingTracks.find((t) => Boolean(t.audioUrl)) ?? incomingTracks[0];
-          if (firstPlayable) setCurrentTrackId(firstPlayable.id);
+          const firstFull = incomingTracks.find((t) => Boolean(t.audioUrl) && !isShortPreviewUrl(t.audioUrl)) ?? incomingTracks[0];
+          if (firstFull) setCurrentTrackId(firstFull.id);
         }
         setLiveCatalogStatus('live');
       } else {
@@ -549,24 +714,43 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     void refreshInstagramTrending();
   }, [refreshLiveCatalog, refreshTrendingPodcasts, refreshInstagramTrending]);
 
-  // 4. Unified 4-Platform + Instagram Reels Live Search
+  // 4. Unified Multi-Platform Omnisearch (with Persian <-> Finglish + Top Artist Match + Local/Telegram)
   const runLiveSearch = useCallback(
     async (
       query: string,
       platform: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' | 'instagram' = 'all'
-    ): Promise<{ tracks: Track[]; artists: Artist[]; podcasts: PodcastShow[] }> => {
+    ): Promise<{ topArtist: Artist | null; tracks: Track[]; artists: Artist[]; podcasts: PodcastShow[] }> => {
+      const localTracks = tracks.filter((t) => t.platform === 'local' || t.platform === 'telegram');
       const res = await searchAllPlatformsLive(query, {
         platform,
         spotifyAccessToken: settings.spotifyAccessToken,
+        localTracks,
       });
       if (res.tracks.length > 0) mergeTracksAndCache(res.tracks, true);
-      if (res.artists.length > 0) mergeArtists(res.artists);
+      if (res.topArtist) mergeArtists([res.topArtist, ...res.artists]);
+      else if (res.artists.length > 0) mergeArtists(res.artists);
       return res;
     },
-    [settings.spotifyAccessToken, mergeTracksAndCache, mergeArtists]
+    [tracks, settings.spotifyAccessToken, mergeTracksAndCache, mergeArtists]
   );
 
-  // 5. Real LRCLIB Synced Lyrics + SQLite Cache + Auto-Translation
+  // 4b. Complete Multi-Platform Artist Discography Loader (30-80+ tracks across Deezer, SoundCloud, YouTube, Spotify)
+  const loadArtistDiscography = useCallback(
+    async (artist: Artist) => {
+      const res = await fetchCompleteArtistDiscography(artist, settings.spotifyAccessToken);
+      mergeArtists([res.enrichedArtist]);
+      if (res.allTracks.length > 0) {
+        mergeTracksAndCache(res.allTracks, false);
+      }
+      if (res.musicVideos.length > 0) {
+        mergeTracksAndCache(res.musicVideos, false);
+      }
+      return res;
+    },
+    [settings.spotifyAccessToken, mergeArtists, mergeTracksAndCache]
+  );
+
+  // 5. Real LRCLIB + lyrics.ovh Synced Lyrics + SQLite Cache + Auto-Translation
   useEffect(() => {
     if (!currentTrack || currentTrack.isPodcast) return;
     if (currentTrack.lyricsLoadedFromApi && currentTrack.lyrics.length > 0) return;
@@ -649,11 +833,76 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
 
   const updateSettings = useCallback((patch: Partial<SonixSettings>) => {
     setSettings((prev) => {
-      const next = { ...prev, ...patch };
+      const next: SonixSettings = {
+        ...prev,
+        ...patch,
+        themeEffects: patch.themeEffects ? { ...prev.themeEffects, ...patch.themeEffects } : prev.themeEffects,
+        typography: patch.typography ? { ...prev.typography, ...patch.typography } : prev.typography,
+        subtitle: patch.subtitle ? { ...prev.subtitle, ...patch.subtitle } : prev.subtitle,
+      };
       void sonixDb.setKV(KV_SETTINGS, JSON.stringify(next)).catch(() => {});
       return next;
     });
   }, []);
+
+  // Theme Engine Custom Palette CRUD & Reset
+  const saveCustomPalette = useCallback((palette: CustomPalette, activateNow = true) => {
+    setSettings((prev) => {
+      const exists = prev.customPalettes.some((p) => p.id === palette.id);
+      const nextPalettes = exists
+        ? prev.customPalettes.map((p) => (p.id === palette.id ? palette : p))
+        : [palette, ...prev.customPalettes];
+      const next: SonixSettings = {
+        ...prev,
+        customPalettes: nextPalettes,
+        activeCustomPaletteId: activateNow ? palette.id : prev.activeCustomPaletteId,
+        dynamicCoverTheme: activateNow ? false : prev.dynamicCoverTheme,
+      };
+      void sonixDb.setKV(KV_SETTINGS, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const deleteCustomPalette = useCallback((paletteId: string) => {
+    setSettings((prev) => {
+      const next: SonixSettings = {
+        ...prev,
+        customPalettes: prev.customPalettes.filter((p) => p.id !== paletteId),
+        activeCustomPaletteId: prev.activeCustomPaletteId === paletteId ? null : prev.activeCustomPaletteId,
+      };
+      void sonixDb.setKV(KV_SETTINGS, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const duplicateCustomPalette = useCallback(
+    (paletteId: string): CustomPalette | null => {
+      const found = settings.customPalettes.find((p) => p.id === paletteId);
+      if (!found) return null;
+      const copy: CustomPalette = {
+        ...found,
+        id: `custom-${Date.now()}`,
+        name: `${found.name} Copy`,
+        createdAt: new Date().toISOString(),
+      };
+      saveCustomPalette(copy, true);
+      return copy;
+    },
+    [settings.customPalettes, saveCustomPalette]
+  );
+
+  const resetThemeToDefaults = useCallback(() => {
+    updateSettings({
+      uiStyle: DEFAULT_SETTINGS.uiStyle,
+      colorTheme: DEFAULT_SETTINGS.colorTheme,
+      activeCustomPaletteId: null,
+      dynamicCoverTheme: false,
+      autoThemeSchedule: false,
+      highContrastMode: false,
+      themeEffects: { ...DEFAULT_SETTINGS.themeEffects },
+      typography: { ...DEFAULT_SETTINGS.typography },
+    });
+  }, [updateSettings]);
 
   const importCustomProxyInput = useCallback(
     async (input: string): Promise<number> => {
@@ -681,41 +930,69 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     [noteShieldNodes.length, refreshNoteShield, updateSettings]
   );
 
-  // 7. Audio Engine progress + Repeat/Shuffle auto-advance
-  const playTrack = useCallback(
-    (track: Track) => {
-      if (previewTimeoutRef.current) {
-        clearTimeout(previewTimeoutRef.current);
-        previewTimeoutRef.current = null;
-      }
-      const resolvedTrack = track.localFileUri ? { ...track, audioUrl: track.localFileUri } : track;
-      setTracks((prev) =>
-        prev.some((t) => t.id === resolvedTrack.id)
-          ? prev.map((t) => (t.id === resolvedTrack.id ? { ...t, playCount: t.playCount + 1 } : t))
-          : [{ ...resolvedTrack, playCount: 1 }, ...prev]
-      );
-      setCurrentTrackId(resolvedTrack.id);
-      setPositionSec(0);
-      setIsPlaying(true);
-      audioEngine.startTrack(resolvedTrack);
+  // 7. Full-Length Audio Engine Playback + 100% Real Callbacks (ZERO fake setInterval timers!)
+  const startResolvedPlayback = useCallback(
+    async (track: Track, options?: { forceRefresh?: boolean; skipSource?: ResolvedFullStream['source'] }) => {
+      const reqId = ++playRequestIdRef.current;
+      audioEngine.stop();
 
-      // If YouTube track lacks direct audioUrl, resolve real Piped/Invidious audio stream asynchronously!
-      if (resolvedTrack.platform === 'youtube' && resolvedTrack.youtubeId && !resolvedTrack.audioUrl) {
-        void resolveYouTubeStreamUrls(resolvedTrack.youtubeId).then((streams) => {
-          if (streams.audioUrl) {
-            setTracks((prev) =>
-              prev.map((t) =>
-                t.id === resolvedTrack.id
-                  ? { ...t, audioUrl: streams.audioUrl, videoStreamUrl: streams.videoUrl }
-                  : t
-              )
-            );
-          }
-        });
+      setTracks((prev) =>
+        prev.some((t) => t.id === track.id)
+          ? prev.map((t) => (t.id === track.id ? { ...t, playCount: t.playCount + 1 } : t))
+          : [{ ...track, playCount: 1 }, ...prev]
+      );
+      setCurrentTrackId(track.id);
+      setPositionSec(0);
+      setIsPlaying(false);
+      setIsBuffering(true);
+      setPlaybackError(null);
+
+      // Resolve true full-length audio stream (blocking 30s previews completely!)
+      const resolved = await resolveFullTrackStream(track, options);
+      if (playRequestIdRef.current !== reqId) return; // superseded by newer user tap
+
+      if (!resolved?.audioUrl) {
+        setIsBuffering(false);
+        setIsPlaying(false);
+        setResolvedStreamSource(null);
+        setPlaybackError(
+          'Could not load a full-length audio stream for this track. Tap Auto-Heal to try another source.'
+        );
+        return;
       }
+
+      const enriched: Track = {
+        ...track,
+        audioUrl: resolved.audioUrl,
+        videoStreamUrl: resolved.videoStreamUrl || track.videoStreamUrl,
+        youtubeId: resolved.youtubeId || track.youtubeId,
+        embedUrl: resolved.embedUrl || track.embedUrl,
+        soundcloudUrl: resolved.soundcloudUrl || track.soundcloudUrl,
+        durationSec: resolved.durationSec && resolved.durationSec > 35 ? resolved.durationSec : track.durationSec,
+      };
+
+      setResolvedStreamSource(resolved.source);
+      setTracks((prev) => prev.map((t) => (t.id === enriched.id ? enriched : t)));
+      audioEngine.startTrack(enriched, resolved.audioUrl);
     },
     []
   );
+
+  const playTrack = useCallback(
+    (track: Track) => {
+      void startResolvedPlayback(track);
+    },
+    [startResolvedPlayback]
+  );
+
+  const autoHealCurrentTrack = useCallback(async () => {
+    if (!currentTrack) return;
+    clearResolvedStreamCache(currentTrack.id);
+    await startResolvedPlayback(currentTrack, {
+      forceRefresh: true,
+      skipSource: resolvedStreamSource ?? undefined,
+    });
+  }, [currentTrack, resolvedStreamSource, startResolvedPlayback]);
 
   const nextTrack = useCallback(() => {
     const activeList = tracks.filter((t) => !t.deletedAt && !t.inPrivateVault);
@@ -743,15 +1020,24 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     playTrack(prev);
   }, [tracks, currentTrack, playTrack]);
 
+  // 100% Real Audio Engine Status Listener (NO fake timer anywhere!)
   useEffect(() => {
-    return audioEngine.subscribeProgress((pos, dur, playing) => {
-      setPositionSec(pos);
-      if (currentTrack && dur > 0 && Math.abs(dur - currentTrack.durationSec) > 3) {
-        setTracks((prev) =>
-          prev.map((t) => (t.id === currentTrack.id ? { ...t, durationSec: Math.round(dur) } : t))
-        );
+    return audioEngine.subscribeStatus((evt) => {
+      if (!evt.isPreview) {
+        setPositionSec(evt.currentTime);
+        if (currentTrack && evt.duration > 35 && Math.abs(evt.duration - currentTrack.durationSec) > 3) {
+          setTracks((prev) =>
+            prev.map((t) => (t.id === currentTrack.id ? { ...t, durationSec: Math.round(evt.duration) } : t))
+          );
+        }
       }
-      if (!playing && pos === 0) {
+      setIsPlaying(evt.isPlaying);
+      setIsBuffering(evt.isBuffering);
+      if (evt.error !== undefined) {
+        setPlaybackError(evt.error);
+      }
+
+      if (evt.didJustFinish && !evt.isPreview) {
         if (repeatMode === 'one' && currentTrack) {
           playTrack(currentTrack);
         } else if (repeatMode === 'all') {
@@ -764,29 +1050,13 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
   }, [currentTrack, repeatMode, playTrack, nextTrack]);
 
   useEffect(() => {
-    if (!isPlaying || !currentTrack) return;
-    const timer = setInterval(() => {
-      const nativeTime = audioEngine.getCurrentNativeTime();
-      if (nativeTime && audioEngine.isUsingRealStream()) {
-        setPositionSec(nativeTime.currentTime);
-        return;
-      }
-      setPositionSec((prev) => {
-        const next = prev + 0.5 * eqState.playbackRate;
-        return next >= currentTrack.durationSec ? 0 : next;
-      });
-    }, 500);
-    return () => clearInterval(timer);
-  }, [isPlaying, currentTrack, eqState.playbackRate]);
-
-  useEffect(() => {
     return crossDeviceSync.subscribe((payload) => {
       setCurrentTrackId(payload.trackId);
       setPositionSec(Math.floor(payload.positionMs / 1000));
       setSettings((prev) => ({
         ...prev,
-        uiStyle: payload.uiStyle,
-        colorTheme: payload.colorTheme,
+        uiStyle: migrateLegacyUIStyle(payload.uiStyle),
+        colorTheme: migrateLegacyColorTheme(payload.colorTheme),
         dynamicCoverTheme: payload.dynamicCoverTheme,
       }));
       setLastSyncMessage(`Synced live from ${payload.senderDevice}`);
@@ -795,18 +1065,16 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
 
   const togglePlayPause = useCallback(() => {
     if (!currentTrack) return;
-    setIsPlaying((prev) => {
-      if (prev) {
-        audioEngine.pause();
-        return false;
-      }
+    if (isPlaying) {
+      audioEngine.pause();
+      return;
+    }
+    if (audioEngine.getCurrentNativeTime() && !playbackError) {
       audioEngine.resume();
-      if (!audioEngine.getCurrentNativeTime()) {
-        audioEngine.startTrack(currentTrack);
-      }
-      return true;
-    });
-  }, [currentTrack]);
+    } else {
+      playTrack(currentTrack);
+    }
+  }, [currentTrack, isPlaying, playbackError, playTrack]);
 
   const seekTo = useCallback(
     (sec: number) => {
@@ -818,13 +1086,17 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
     [currentTrack]
   );
 
+  // Strictly isolated 15-second Hold-to-Preview using `previewUrl` ONLY
   const previewTrack15s = useCallback(
     (track: Track) => {
-      playTrack(track);
-      previewTimeoutRef.current = setTimeout(() => {
-        audioEngine.pause();
-        setIsPlaying(false);
-      }, 15000);
+      const url = track.previewUrl || track.audioUrl;
+      if (url) {
+        setCurrentTrackId(track.id);
+        setPlaybackError(null);
+        audioEngine.playPreviewUrl(url, 15);
+      } else {
+        playTrack(track);
+      }
     },
     [playTrack]
   );
@@ -1150,7 +1422,6 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
   // 13. Real Permanent Downloads + 4-Language Offline Lyrics Auto-Translation + 4-Way Delete
   const downloadTrackOffline = useCallback(
     async (track: Track): Promise<boolean> => {
-      if (!track.audioUrl) return false;
       setTracks((prev) =>
         prev.map((t) => (t.id === track.id ? { ...t, downloadProgress: 5 } : t))
       );
@@ -1666,6 +1937,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         refreshTrendingPodcasts,
         refreshInstagramTrending,
         runLiveSearch,
+        loadArtistDiscography,
         scanLocalDeviceAudio,
         scanTelegramMusic,
         grantTelegramSafFolder,
@@ -1673,6 +1945,9 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         syncSpotifyAccount,
         currentTrack,
         isPlaying,
+        isBuffering,
+        playbackError,
+        resolvedStreamSource,
         positionSec,
         shuffleEnabled,
         repeatMode,
@@ -1681,6 +1956,7 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         floatingLyricsOpen,
         setFloatingLyricsOpen,
         playTrack,
+        autoHealCurrentTrack,
         togglePlayPause,
         nextTrack,
         prevTrack,
@@ -1722,6 +1998,10 @@ export function SonixStoreProvider({ children }: { children: React.ReactNode }) 
         saveLyricQuote,
         settings,
         updateSettings,
+        saveCustomPalette,
+        deleteCustomPalette,
+        duplicateCustomPalette,
+        resetThemeToDefaults,
         eqState,
         updateEq,
         applyEqPreset,

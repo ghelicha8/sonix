@@ -144,6 +144,7 @@ export function buildDynamicCoverPalette(
 
   const pRgb = hexToRgb(primary);
   const sRgb = hexToRgb(surface);
+  const bRgb = hexToRgb(background);
 
   return {
     id: 'dynamic-cover',
@@ -156,17 +157,29 @@ export function buildDynamicCoverPalette(
     surfaceElevated,
     surfaceGlass: `rgba(${sRgb.r}, ${sRgb.g}, ${sRgb.b}, ${isDark ? 0.74 : 0.80})`,
     primary,
+    primaryHover: isDark ? mixHex(primary, '#FFFFFF', 0.16) : mixHex(primary, '#000000', 0.14),
     secondary,
     accent,
     text,
+    textPrimary: text,
+    textSecondary: textMuted,
     textMuted,
     textOnPrimary,
     border: `rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, ${highContrast ? 0.65 : 0.36})`,
+    divider: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.10)',
     glow: `rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, 0.55)`,
+    shadow: isDark ? 'rgba(0, 0, 0, 0.62)' : 'rgba(15, 23, 42, 0.16)',
+    overlay: isDark ? 'rgba(3, 6, 14, 0.74)' : 'rgba(15, 23, 42, 0.42)',
+    playerBackground: `rgba(${bRgb.r}, ${bRgb.g}, ${bRgb.b}, ${isDark ? 0.90 : 0.94})`,
+    navigationBackground: `rgba(${sRgb.r}, ${sRgb.g}, ${sRgb.b}, ${isDark ? 0.88 : 0.94})`,
+    gradientStart: dom,
+    gradientEnd: vib,
+    gradientDirection: 'diagonal',
     auroraA: dom,
     auroraB: vib,
     auroraC: acc,
     danger: '#FB7185',
+    error: '#FB7185',
     success: '#34D399',
     warning: '#FBBF24',
   };

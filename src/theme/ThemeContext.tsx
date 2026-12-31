@@ -1,10 +1,19 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { Platform } from 'react-native';
+import { Platform, useColorScheme } from 'react-native';
 import { isRTLLanguage, TRANSLATIONS, TranslationDictionary } from '../i18n/translations';
 import { useSonixStore } from '../state/SonixStore';
-import { ThemePalette, UIStyleId } from '../types';
+import type {
+  ThemeEffectsSettings,
+  ThemePalette,
+  TypographySettings,
+  UIStyleId,
+} from '../types';
 import { buildDynamicCoverPalette, extractCoverColorsFromTrack } from './coverThemeEngine';
-import { COLOR_THEMES } from './palettes';
+import {
+  adaptPaletteForAppearanceMode,
+  buildThemePaletteFromCustom,
+  COLOR_THEMES,
+} from './palettes';
 import { UI_STYLES, UIStyleDescriptor } from './uiStyles';
 import { AndroidAdaptiveProfile, useAndroidFormFactor } from './useAndroidFormFactor';
 
@@ -12,6 +21,8 @@ interface ThemeContextValue {
   palette: ThemePalette;
   uiStyle: UIStyleId;
   uiStyleDesc: UIStyleDescriptor;
+  effects: ThemeEffectsSettings;
+  typography: TypographySettings;
   t: TranslationDictionary;
   isRTL: boolean;
   formFactor: AndroidAdaptiveProfile;
@@ -23,6 +34,9 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function SonixThemeProvider({ children }: { children: React.ReactNode }) {
   const { settings, currentTrack, simulatedPosture } = useSonixStore();
+  const systemScheme = useColorScheme();
+  const systemDark = systemScheme !== 'light';
+
   const [coverColors, setCoverColors] = useState<[string, string, string]>(
     currentTrack?.coverColors ?? ['#0284C7', '#38BDF8', '#A855F7']
   );
@@ -45,22 +59,43 @@ export function SonixThemeProvider({ children }: { children: React.ReactNode }) 
     simulatedPosture,
   });
 
+  const effects = settings.themeEffects;
+  const typography = settings.typography;
+
   const palette = useMemo<ThemePalette>(() => {
-    let base = COLOR_THEMES[settings.colorTheme] ?? COLOR_THEMES['crystal-neon'];
+    // Layer 2: Predefined 16 Palettes OR Custom User Palette
+    const customFound = settings.activeCustomPaletteId
+      ? settings.customPalettes.find((c) => c.id === settings.activeCustomPaletteId)
+      : undefined;
+
+    let base: ThemePalette = customFound
+      ? buildThemePaletteFromCustom(customFound)
+      : COLOR_THEMES[settings.colorTheme] ?? COLOR_THEMES['cyber-neon'];
 
     // Optional Auto Theme Schedule by time of day
     if (settings.autoThemeSchedule) {
       const hour = new Date().getHours();
       if (hour >= 7 && hour < 18) {
-        base = COLOR_THEMES['crisp-light'];
+        base = adaptPaletteForAppearanceMode(base, 'light', systemDark);
       } else if (hour >= 23 || hour < 5) {
-        base = COLOR_THEMES['amoled-black'];
+        base = COLOR_THEMES['midnight-black'];
+      }
+    } else if (
+      effects.appearanceMode !== 'dark' ||
+      (!base.isDark && effects.appearanceMode === 'dark' && settings.colorTheme !== 'arctic-ice' && settings.colorTheme !== 'monochrome')
+    ) {
+      // Respect Dark / Light / System mode cleanly while preserving light-native Arctic Ice / Monochrome when selected
+      if (
+        effects.appearanceMode === 'light' ||
+        effects.appearanceMode === 'system'
+      ) {
+        base = adaptPaletteForAppearanceMode(base, effects.appearanceMode, systemDark);
       }
     }
 
-    // Full-App Dynamic Cover-Art Theme (Chameleon Engine with WCAG AA clamping)
+    // Dynamic Cover-Art Chameleon Engine
     if (settings.dynamicCoverTheme) {
-      return buildDynamicCoverPalette(coverColors, base, settings.highContrastMode);
+      base = buildDynamicCoverPalette(coverColors, base, settings.highContrastMode);
     }
 
     if (settings.highContrastMode) {
@@ -68,43 +103,62 @@ export function SonixThemeProvider({ children }: { children: React.ReactNode }) 
         ...base,
         border: base.isDark ? '#FFFFFF' : '#000000',
         text: base.isDark ? '#FFFFFF' : '#000000',
+        textPrimary: base.isDark ? '#FFFFFF' : '#000000',
       };
     }
 
     return base;
   }, [
     settings.colorTheme,
+    settings.activeCustomPaletteId,
+    settings.customPalettes,
     settings.autoThemeSchedule,
     settings.dynamicCoverTheme,
     settings.highContrastMode,
+    effects.appearanceMode,
+    systemDark,
     coverColors,
   ]);
 
   const isRTL = isRTLLanguage(settings.uiLanguage);
   const t = TRANSLATIONS[settings.uiLanguage];
   const uiStyle = settings.uiStyle;
-  const uiStyleDesc = UI_STYLES[uiStyle];
+  const uiStyleDesc = UI_STYLES[uiStyle] ?? UI_STYLES['modern-ios'];
 
-  // Apply global smooth color-morph CSS variables & RTL dir on Web
+  // Apply global smooth color-morph CSS custom properties & RTL dir on Web
   useEffect(() => {
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      document.documentElement.dir = isRTL ? 'rtl' : 'ltr';
+      const root = document.documentElement;
+      root.dir = isRTL ? 'rtl' : 'ltr';
+      root.style.setProperty('--sonix-bg', palette.background);
+      root.style.setProperty('--sonix-bg-secondary', palette.backgroundSecondary);
+      root.style.setProperty('--sonix-surface', palette.surface);
+      root.style.setProperty('--sonix-primary', palette.primary);
+      root.style.setProperty('--sonix-secondary', palette.secondary);
+      root.style.setProperty('--sonix-accent', palette.accent);
+      root.style.setProperty('--sonix-text', palette.textPrimary);
+      root.style.setProperty('--sonix-text-secondary', palette.textSecondary);
+      root.style.setProperty('--sonix-border', palette.border);
+      root.style.setProperty('--sonix-gradient-start', palette.gradientStart);
+      root.style.setProperty('--sonix-gradient-end', palette.gradientEnd);
+
       document.body.style.backgroundColor = palette.background;
       document.body.style.color = palette.text;
-      document.body.style.transition = settings.batterySaverMode
-        ? 'none'
-        : 'background-color 450ms cubic-bezier(0.22, 1, 0.36, 1), color 320ms ease';
+      document.body.style.transition =
+        settings.batterySaverMode || effects.animationIntensity === 'off'
+          ? 'none'
+          : 'background-color 380ms cubic-bezier(0.22, 1, 0.36, 1), color 280ms ease';
     }
-  }, [isRTL, palette.background, palette.text, settings.batterySaverMode]);
+  }, [isRTL, palette, settings.batterySaverMode, effects.animationIntensity]);
 
   const morphTransitionCss = useMemo<Record<string, string>>(() => {
     const css: Record<string, string> = {};
-    if (Platform.OS === 'web' && !settings.batterySaverMode) {
-      css.transition =
-        'background-color 420ms cubic-bezier(0.22, 1, 0.36, 1), border-color 360ms ease, box-shadow 420ms ease, color 300ms ease, border-radius 320ms ease, transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1)';
+    if (Platform.OS === 'web' && !settings.batterySaverMode && effects.animationIntensity !== 'off') {
+      const dur = effects.animationIntensity === 'subtle' ? '220ms' : '380ms';
+      css.transition = `background-color ${dur} cubic-bezier(0.22, 1, 0.36, 1), border-color 300ms ease, box-shadow ${dur} ease, color 260ms ease, border-radius 280ms ease, transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1)`;
     }
     return css;
-  }, [settings.batterySaverMode]);
+  }, [settings.batterySaverMode, effects.animationIntensity]);
 
   return (
     <ThemeContext.Provider
@@ -112,6 +166,8 @@ export function SonixThemeProvider({ children }: { children: React.ReactNode }) 
         palette,
         uiStyle,
         uiStyleDesc,
+        effects,
+        typography,
         t,
         isRTL,
         formFactor,

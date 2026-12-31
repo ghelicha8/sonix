@@ -113,16 +113,41 @@ export async function searchPodcastShowsLive(query: string, limit = 20): Promise
 /**
  * Live Top / Trending Podcasts (Zero API Key) hydrated with real RSS feedUrls via iTunes Lookup.
  */
-export async function fetchTopPodcastShowsLive(countryCode = 'us', limit = 16): Promise<PodcastShow[]> {
-  const cc = countryCode.toLowerCase().replace(/[^a-z]/g, '') || 'us';
+export async function fetchTopPodcastShowsLive(countryCode = 'us', limit = 25): Promise<PodcastShow[]> {
+  const rawCode = countryCode.toLowerCase().replace(/[^a-z]/g, '') || 'us';
+  // If user UI is Persian (`fa` or `ir`), merge real Persian top podcasts via iTunes Search with global Top Podcasts!
+  const persianShowsPromise =
+    rawCode === 'fa' || rawCode === 'ir'
+      ? Promise.allSettled([
+          searchPodcastShowsLive('پادکست فارسی', 12),
+          searchPodcastShowsLive('BPlus Radio Marz ChannelB', 8),
+        ]).then((res) => {
+          const out: PodcastShow[] = [];
+          const seen = new Set<string>();
+          for (const r of res) {
+            if (r.status !== 'fulfilled') continue;
+            for (const s of r.value) {
+              if (seen.has(s.feedUrl)) continue;
+              seen.add(s.feedUrl);
+              out.push(s);
+            }
+          }
+          return out;
+        })
+      : Promise.resolve([] as PodcastShow[]);
+
+  const cc = rawCode === 'fa' || rawCode === 'ir' ? 'us' : rawCode;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7000);
   try {
-    const res = await fetch(`https://itunes.apple.com/${cc}/rss/toppodcasts/limit=${limit}/json`, {
-      signal: controller.signal,
-    });
+    const [res, persianShows] = await Promise.all([
+      fetch(`https://itunes.apple.com/${cc}/rss/toppodcasts/limit=${Math.min(limit, 25)}/json`, {
+        signal: controller.signal,
+      }),
+      persianShowsPromise,
+    ]);
     clearTimeout(timer);
-    if (!res.ok) return [];
+    if (!res.ok) return persianShows;
     const json = (await res.json()) as {
       feed?: {
         entry?: Array<{
@@ -170,7 +195,7 @@ export async function fetchTopPodcastShowsLive(countryCode = 'us', limit = 16): 
       }
     }
 
-    return entries
+    const globalShows = entries
       .map((e) => {
         const id = e.id?.attributes?.['im:id'];
         if (!id) return null;
@@ -192,9 +217,13 @@ export async function fetchTopPodcastShowsLive(countryCode = 'us', limit = 16): 
         } as PodcastShow;
       })
       .filter((s): s is PodcastShow => s !== null);
+
+    if (persianShows.length === 0) return globalShows;
+    const seenFeeds = new Set(persianShows.map((s) => s.feedUrl));
+    return [...persianShows, ...globalShows.filter((s) => !seenFeeds.has(s.feedUrl))].slice(0, 28);
   } catch {
     clearTimeout(timer);
-    return [];
+    return persianShowsPromise;
   }
 }
 

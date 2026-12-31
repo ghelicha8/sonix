@@ -1,4 +1,13 @@
 import {
+  fetchDeezerArtistDiscography,
+  searchDeezerLive,
+} from '../features/aggregator/deezerClient';
+import {
+  clearResolvedStreamCache,
+  isShortPreviewUrl,
+  resolveFullTrackStream,
+} from '../features/aggregator/fullStreamResolver';
+import {
   fetchInstagramTrendingReelsLive,
   resolveReelAudioLinkLive,
 } from '../features/aggregator/instagramTrending';
@@ -10,6 +19,7 @@ import {
 } from '../features/aggregator/podcastClient';
 import {
   buildSoundCloudEmbedUrl,
+  fetchSoundCloudArtistTracksLive,
   resolveSoundCloudOEmbed,
   searchSoundCloudArtistsLive,
   searchSoundCloudLive,
@@ -30,6 +40,11 @@ import {
   parseLrcSyncedLyrics,
   translateTextLive,
 } from '../features/search-lyrics/lyricsClient';
+import {
+  expandMultilingualQuery,
+  fetchCompleteArtistDiscography,
+  runOmnisearchLive,
+} from '../features/search-lyrics/omnisearch';
 import type { Artist, PlatformSource, PodcastShow, Track } from '../types';
 
 export {
@@ -37,14 +52,23 @@ export {
   buildSoundCloudEmbedUrl,
   buildSpotifyEmbedUrl,
   buildYouTubeEmbedUrl,
+  clearResolvedStreamCache,
+  expandMultilingualQuery,
+  fetchCompleteArtistDiscography,
+  fetchDeezerArtistDiscography,
   fetchInstagramTrendingReelsLive,
   fetchLiveSyncedLyrics,
   fetchPodcastEpisodesFromRss,
+  fetchSoundCloudArtistTracksLive,
   fetchTopPodcastShowsLive,
+  isShortPreviewUrl,
   parseLrcSyncedLyrics,
   resolveCastboxOrRssUrl,
+  resolveFullTrackStream,
   resolveReelAudioLinkLive,
   resolveYouTubeStreamUrls,
+  runOmnisearchLive,
+  searchDeezerLive,
   searchPodcastShowsLive,
   searchSoundCloudArtistsLive,
   searchSoundCloudLive,
@@ -54,112 +78,23 @@ export {
 };
 
 /**
- * Unified Live Search across ALL 4 Real Platforms + Instagram Reels Trending
- * returning real tracks, real artists, and real podcast shows with ZERO mock data.
+ * Unified Live Omnisearch across ALL Real Platforms (Deezer + Spotify + YouTube Music + SoundCloud + Podcasts + Local)
+ * with Persian <-> Finglish expansion and Unified Top Artist Match ranking.
  */
 export async function searchAllPlatformsLive(
   query: string,
   options?: {
     platform?: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' | 'instagram';
     spotifyAccessToken?: string;
+    localTracks?: Track[];
   }
-): Promise<{ tracks: Track[]; artists: Artist[]; podcasts: PodcastShow[] }> {
-  const q = query.trim();
-  if (!q) return { tracks: [], artists: [], podcasts: [] };
-  const plat = options?.platform || 'all';
-
-  if (plat === 'instagram') {
-    const [ytReels, scReels] = await Promise.allSettled([
-      searchYouTubeMusicLive(`${q} reels trending`, 8),
-      searchSoundCloudLive(`${q} remix reels`, 8),
-    ]);
-    const reelsTracks: Track[] = [];
-    if (scReels.status === 'fulfilled') {
-      reelsTracks.push(
-        ...scReels.value.map((t) => ({ ...t, platform: 'instagram' as const, genre: 'Reels Trending' }))
-      );
-    }
-    if (ytReels.status === 'fulfilled') {
-      reelsTracks.push(
-        ...ytReels.value.map((t) => ({ ...t, platform: 'instagram' as const, genre: 'Reels Trending' }))
-      );
-    }
-    return { tracks: reelsTracks, artists: [], podcasts: [] };
-  }
-
-  const [spRes, ytRes, scRes, scArtRes, podRes] = await Promise.allSettled([
-    plat === 'all' || plat === 'spotify'
-      ? searchSpotifyAndCatalogLive(q, options?.spotifyAccessToken, plat === 'all' ? 6 : 14)
-      : Promise.resolve({ tracks: [], artists: [] }),
-    plat === 'all' || plat === 'youtube'
-      ? searchYouTubeMusicLive(q, plat === 'all' ? 6 : 14)
-      : Promise.resolve([]),
-    plat === 'all' || plat === 'soundcloud'
-      ? searchSoundCloudLive(q, plat === 'all' ? 6 : 14)
-      : Promise.resolve([]),
-    plat === 'all' || plat === 'soundcloud'
-      ? searchSoundCloudArtistsLive(q, 5)
-      : Promise.resolve([]),
-    plat === 'all' || plat === 'castbox'
-      ? searchPodcastShowsLive(q, plat === 'all' ? 6 : 15)
-      : Promise.resolve([]),
-  ]);
-
-  const tracks: Track[] = [];
-  const artistMap = new Map<string, Artist>();
-  let podcasts: PodcastShow[] = [];
-
-  if (spRes.status === 'fulfilled') {
-    tracks.push(...spRes.value.tracks);
-    spRes.value.artists.forEach((a) => artistMap.set(a.id, a));
-  }
-  if (ytRes.status === 'fulfilled') {
-    tracks.push(...ytRes.value);
-    for (const tr of ytRes.value) {
-      if (!artistMap.has(tr.artistId)) {
-        artistMap.set(tr.artistId, {
-          id: tr.artistId,
-          name: tr.artistName,
-          handle: `@${tr.artistName.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-          isPodcastCreator: false,
-          platformPrimary: 'youtube',
-          avatarColors: ['#B91C1C', '#F97316'],
-          avatarImage: tr.coverImage,
-          initials: tr.artistName.slice(0, 2).toUpperCase(),
-          bio: 'YouTube Music verified artist channel.',
-          monthlyListeners: 'YouTube Music',
-          region: 'Global',
-          followed: false,
-          channelId: tr.channelId,
-          dnaGenres: [{ label: 'YouTube Music', weight: 100 }],
-          liveEvents: [],
-          fanCovers: [],
-          directSupportUrl: tr.externalUrl || 'https://music.youtube.com',
-        });
-      }
-    }
-  }
-  if (scRes.status === 'fulfilled') {
-    tracks.push(...scRes.value);
-  }
-  if (scArtRes.status === 'fulfilled') {
-    scArtRes.value.forEach((a) => artistMap.set(a.id, a));
-  }
-  if (podRes.status === 'fulfilled') {
-    podcasts = podRes.value;
-    // Also fetch live RSS episodes for the top matching podcast so users can hit play immediately from Search!
-    if (podcasts[0]?.feedUrl) {
-      const topRss = await fetchPodcastEpisodesFromRss(podcasts[0].feedUrl, podcasts[0]);
-      if (topRss.episodes.length > 0) {
-        tracks.push(...topRss.episodes.slice(0, 4));
-      }
-    }
-  }
-
+): Promise<{ topArtist: Artist | null; tracks: Track[]; artists: Artist[]; podcasts: PodcastShow[] }> {
+  const res = await runOmnisearchLive(query, options);
   return {
-    tracks,
-    artists: Array.from(artistMap.values()),
-    podcasts,
+    topArtist: res.topArtist,
+    tracks: res.tracks,
+    artists: res.artists,
+    podcasts: res.podcasts,
   };
 }
 

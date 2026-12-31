@@ -1,23 +1,68 @@
 export type UIStyleId =
-  | 'glassmorphism'
-  | 'claymorphism'
+  | 'minimalism'
+  | 'cyberpunk'
   | 'neumorphism'
-  | 'skeuomorphism'
-  | 'skeuomorphic-hardware'
-  | 'neo-brutalism'
-  | 'plasma-glow'
-  | 'hand-drawn-sketch';
+  | 'retro-vintage'
+  | 'gradient-ui'
+  | 'liquid-ui'
+  | 'dreamy-fantasy'
+  | 'modern-ios';
 
 export type ColorThemeId =
-  | 'crystal-neon'
-  | 'classic-dark'
-  | 'crisp-light'
-  | 'amoled-black'
-  | 'cyberpunk-synthwave'
-  | 'retro-vinyl'
-  | 'lofi-cassette'
-  | 'watercolor-minimal'
-  | 'obsidian-gold';
+  | 'midnight-black'
+  | 'ocean-blue'
+  | 'electric-purple'
+  | 'cyber-neon'
+  | 'sunset-orange'
+  | 'rose-pink'
+  | 'emerald-green'
+  | 'champagne-gold'
+  | 'lavender-dream'
+  | 'arctic-ice'
+  | 'cherry-red'
+  | 'forest-green'
+  | 'monochrome'
+  | 'solar-yellow'
+  | 'deep-burgundy'
+  | 'aurora';
+
+export type AppearanceMode = 'dark' | 'light' | 'system';
+
+export type GradientDirection = 'diagonal' | 'vertical' | 'horizontal';
+
+export interface CustomPalette {
+  id: string;
+  name: string;
+  isDark: boolean;
+  primary: string;
+  secondary: string;
+  accent: string;
+  background: string;
+  surface: string;
+  text: string;
+  gradientStart: string;
+  gradientEnd: string;
+  gradientDirection: GradientDirection;
+  createdAt: string;
+}
+
+export interface ThemeEffectsSettings {
+  appearanceMode: AppearanceMode;
+  dynamicAccentEffects: boolean;
+  backgroundAnimations: boolean;
+  blurIntensity: number; // 0-100
+  shadowIntensity: number; // 0-100
+  cornerRadiusScale: number; // 0.5-1.5
+  transparencyLevel: number; // 0-100
+  animationIntensity: 'off' | 'subtle' | 'rich';
+}
+
+export interface TypographySettings {
+  fontFamily: 'System' | 'Serif' | 'Monospace';
+  fontScale: number; // 0.9 - 1.15
+  fontWeightBias: 'regular' | 'medium' | 'bold';
+  textDensity: 'compact' | 'comfortable' | 'spacious';
+}
 
 export type UILanguage = 'en' | 'fa' | 'ar' | 'zh';
 export type ContentLanguage = 'original' | 'en' | 'fa' | 'ar' | 'zh';
@@ -48,7 +93,7 @@ export type LibraryFilter =
 export type PreviewViewportMode = 'mobile' | 'desktop';
 
 export interface ThemePalette {
-  id: ColorThemeId | 'dynamic-cover';
+  id: ColorThemeId | 'dynamic-cover' | string;
   name: string;
   subtitle: string;
   isDark: boolean;
@@ -58,17 +103,29 @@ export interface ThemePalette {
   surfaceElevated: string;
   surfaceGlass: string;
   primary: string;
+  primaryHover: string;
   secondary: string;
   accent: string;
   text: string;
+  textPrimary: string;
+  textSecondary: string;
   textMuted: string;
   textOnPrimary: string;
   border: string;
+  divider: string;
   glow: string;
+  shadow: string;
+  overlay: string;
+  playerBackground: string;
+  navigationBackground: string;
+  gradientStart: string;
+  gradientEnd: string;
+  gradientDirection?: GradientDirection;
   auroraA: string;
   auroraB: string;
   auroraC: string;
   danger: string;
+  error: string;
   success: string;
   warning: string;
 }
@@ -98,11 +155,17 @@ export interface Track {
   youtubeId?: string;
   channelId?: string;
   spotifyId?: string;
+  deezerTrackId?: string;
+  deezerArtistId?: string;
   soundcloudUrl?: string;
   soundcloudTrackId?: string;
+  soundcloudTranscodingUrl?: string;
   embedUrl?: string;
   externalUrl?: string;
+  /** ONLY full-length stream URLs (never 30s preview clips!). */
   audioUrl?: string;
+  /** Strictly for 15s/30s Hold-to-Preview ONLY. */
+  previewUrl?: string;
   videoStreamUrl?: string;
   localFileUri?: string;
   feedUrl?: string;
@@ -151,6 +214,8 @@ export interface Artist {
   followed: boolean;
   channelId?: string;
   spotifyArtistId?: string;
+  deezerArtistId?: string;
+  soundcloudUserId?: string;
   feedUrl?: string;
   dnaGenres: { label: string; weight: number }[];
   liveEvents: { id: string; city: string; date: string; venue: string; liveNow?: boolean }[];
@@ -218,6 +283,7 @@ export interface NoteShieldNode {
   host: string;
   port: number;
   country: string;
+  /** Measured real RTT in ms, or -1 if unreachable/timeout. */
   pingMs: number;
   rawUri: string;
   sourceFile: string;
@@ -242,9 +308,13 @@ export interface SonixSettings {
   showPinyinRomanization: boolean;
   autoTranslate4OnDownload: boolean;
 
-  // B. UI Design Style & Artistic Theme Studio
+  // B. Complete Multi-Style Theme Engine (8 Styles + 16 Palettes + Custom Palettes + Effects + Typography)
   uiStyle: UIStyleId;
   colorTheme: ColorThemeId;
+  activeCustomPaletteId: string | null;
+  customPalettes: CustomPalette[];
+  themeEffects: ThemeEffectsSettings;
+  typography: TypographySettings;
   dynamicCoverTheme: boolean;
   autoThemeSchedule: boolean;
   appIconVariant: 'crystal-3d' | 'monochrome' | 'obsidian-gold' | 'cyber-neon';

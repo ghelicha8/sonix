@@ -66,6 +66,7 @@ export default function SearchScreen() {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<SearchFilter>('all');
   const [importUrl, setImportUrl] = useState('');
+  const [liveTopArtist, setLiveTopArtist] = useState<Artist | null>(null);
   const [liveTracks, setLiveTracks] = useState<Track[]>([]);
   const [liveArtists, setLiveArtists] = useState<Artist[]>([]);
   const [livePodcasts, setLivePodcasts] = useState<PodcastShow[]>([]);
@@ -78,7 +79,7 @@ export default function SearchScreen() {
     const activeFilter = overrideFilter ?? filter;
     if (!q) return;
     setSearching(true);
-    setStatusMessage(`Searching Spotify, YouTube Music, SoundCloud, Reels & Podcasts for "${q}"...`);
+    setStatusMessage(`Searching YouTube Music, SoundCloud, Deezer, Spotify, Podcasts & Local for "${q}"...`);
     const plat: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' | 'instagram' =
       activeFilter === 'reels'
         ? 'instagram'
@@ -94,6 +95,7 @@ export default function SearchScreen() {
 
     try {
       const res = await runLiveSearch(q, plat);
+      setLiveTopArtist(res.topArtist);
       setLiveTracks(res.tracks);
       setLiveArtists(res.artists);
       setLivePodcasts(res.podcasts);
@@ -145,12 +147,11 @@ export default function SearchScreen() {
 
   const displayedArtists = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (liveArtists.length > 0 && q) return liveArtists;
-    if (!q && filter !== 'artists') return [];
-    return artists.filter(
+    const list = liveArtists.length > 0 && q ? liveArtists : !q && filter !== 'artists' ? [] : artists.filter(
       (a) => !q || a.name.toLowerCase().includes(q) || a.bio.toLowerCase().includes(q)
     );
-  }, [artists, liveArtists, query, filter]);
+    return liveTopArtist ? list.filter((a) => a.id !== liveTopArtist.id) : list;
+  }, [artists, liveArtists, liveTopArtist, query, filter]);
 
   const handleImportLink = async () => {
     const raw = importUrl.trim();
@@ -161,9 +162,6 @@ export default function SearchScreen() {
       importTrack(resolved);
       setStatusMessage(`Matched & playing "${resolved.title}" (${resolved.platform.toUpperCase()})`);
       setImportUrl('');
-      if (resolved.embedUrl && !resolved.audioUrl) {
-        router.push('/player');
-      }
     } else {
       setStatusMessage(
         'Could not resolve URL. Paste an Instagram Reel, TikTok, YouTube, Spotify, SoundCloud, RSS, or MP3 link.'
@@ -223,6 +221,7 @@ export default function SearchScreen() {
             onChangeText={(txt) => {
               setQuery(txt);
               if (!txt.trim()) {
+                setLiveTopArtist(null);
                 setLiveTracks([]);
                 setLiveArtists([]);
                 setLivePodcasts([]);
@@ -246,6 +245,7 @@ export default function SearchScreen() {
               icon={<CloseIcon size={14} color={palette.text} />}
               onPress={() => {
                 setQuery('');
+                setLiveTopArtist(null);
                 setLiveTracks([]);
                 setLiveArtists([]);
                 setLivePodcasts([]);
@@ -352,6 +352,60 @@ export default function SearchScreen() {
         </SonixCard>
       )}
 
+      {/* UNIFIED TOP ARTIST MATCH HERO CARD */}
+      {liveTopArtist && (
+        <SonixCard elevated style={{ borderColor: palette.primary, gap: 10 }}>
+          <Text style={{ color: palette.primary, fontSize: 11, fontWeight: '900', letterSpacing: 0.8 }}>
+            TOP ARTIST MATCH • FULL DISCOGRAPHY
+          </Text>
+          <View style={[styles.resultRow, isRTL && { flexDirection: 'row-reverse' }]}>
+            <AnimatedPressable
+              onPress={() => router.push(`/artist/${liveTopArtist.id}`)}
+              style={[styles.resultMainTap, isRTL && { flexDirection: 'row-reverse' }]}
+            >
+              {liveTopArtist.avatarImage ? (
+                <Image
+                  source={{ uri: liveTopArtist.avatarImage }}
+                  style={[styles.miniCircle, { width: 58, height: 58, borderRadius: 29, borderWidth: 2, borderColor: palette.primary }]}
+                />
+              ) : (
+                <View
+                  style={[
+                    styles.miniCircle,
+                    { width: 58, height: 58, borderRadius: 29, backgroundColor: liveTopArtist.avatarColors[0] },
+                  ]}
+                >
+                  <Text style={{ color: '#FFF', fontWeight: '900', fontSize: 18 }}>{liveTopArtist.initials}</Text>
+                </View>
+              )}
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: palette.text, fontWeight: '900', fontSize: 17 }} numberOfLines={1}>
+                  {liveTopArtist.name}
+                </Text>
+                <Text style={{ color: palette.primary, fontSize: 12, fontWeight: '700', marginTop: 2 }} numberOfLines={1}>
+                  {liveTopArtist.monthlyListeners} • Tap for full multi-platform discography
+                </Text>
+              </View>
+            </AnimatedPressable>
+            <SonixButton
+              label={isArtistFollowed(liveTopArtist.id) ? t.artists.following : t.artists.follow}
+              active={isArtistFollowed(liveTopArtist.id)}
+              compact
+              onPress={() => void toggleFollowArtist(liveTopArtist)}
+            />
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <SonixButton
+              label="Open Full Discography"
+              active
+              compact
+              onPress={() => router.push(`/artist/${liveTopArtist.id}`)}
+              style={{ flex: 1 }}
+            />
+          </View>
+        </SonixCard>
+      )}
+
       {/* Live Artist Search Results with Real SQLite Follow Toggle */}
       {displayedArtists.length > 0 && (
         <View style={{ gap: 8 }}>
@@ -436,7 +490,7 @@ export default function SearchScreen() {
         </View>
       )}
 
-      {/* Live Track Results with 1-Tap Add-to-Playlist (+), 15s preview & Heart */}
+      {/* Live Track Results with 1-Tap Full-Length Play, Add-to-Playlist (+), 15s preview & Heart */}
       {filter !== 'artists' && (
         <View style={{ gap: 10 }}>
           <View style={[styles.rowBetween, isRTL && { flexDirection: 'row-reverse' }]}>
@@ -452,10 +506,7 @@ export default function SearchScreen() {
             <SonixCard key={tr.id}>
               <View style={[styles.resultRow, isRTL && { flexDirection: 'row-reverse' }]}>
                 <AnimatedPressable
-                  onPress={() => {
-                    playTrack(tr);
-                    if (tr.embedUrl && !tr.audioUrl) router.push('/player');
-                  }}
+                  onPress={() => playTrack(tr)}
                   style={[styles.resultMainTap, isRTL && { flexDirection: 'row-reverse' }]}
                 >
                   <TrackCoverArt track={tr} size={48} radius={11} />
@@ -466,8 +517,7 @@ export default function SearchScreen() {
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2, minWidth: 0 }}>
                       <PlatformIcon platform={tr.platform} size={13} />
                       <Text style={{ color: palette.textMuted, fontSize: 11.5, flex: 1 }} numberOfLines={1}>
-                        {tr.artistName} • {tr.platform.toUpperCase()}
-                        {tr.audioUrl ? ' • AUDIO' : tr.hasVideo ? ' • VIDEO' : ''}
+                        {tr.artistName} • {tr.platform.toUpperCase()} • {Math.floor(tr.durationSec / 60)}:{String(tr.durationSec % 60).padStart(2, '0')}
                       </Text>
                     </View>
                   </View>

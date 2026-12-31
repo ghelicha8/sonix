@@ -161,6 +161,7 @@ export function ModalShell({
       <Animated.View
         style={{
           flex: 1,
+          paddingBottom: Platform.OS === 'web' ? 0 : Math.max(insets.bottom, 10),
           opacity: fadeAnim,
           transform: [{ translateY: slideAnim }],
         }}

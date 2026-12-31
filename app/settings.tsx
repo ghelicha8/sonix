@@ -1,10 +1,12 @@
 import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   CheckIcon,
   ChevronIcon,
   CloseIcon,
+  CopyIcon,
   CpuAiIcon,
   DevicesSyncIcon,
   DjTurntableIcon,
@@ -14,10 +16,13 @@ import {
   PlatformIcon,
   SlidersDspIcon,
   SparklesIcon,
+  TrashIcon,
   UpdateCloudIcon,
   VideoFilmIcon,
 } from '../src/components/icons/MusicalNoteIcons';
 import { ModalShell } from '../src/components/layout/ModalShell';
+import { CustomPaletteEditor } from '../src/components/theme/CustomPaletteEditor';
+import { ThemePreviewCard } from '../src/components/theme/ThemePreviewCard';
 import { AnimatedPressable } from '../src/components/ui/AnimatedPressable';
 import {
   SonixButton,
@@ -29,18 +34,24 @@ import {
 import { getSpotifyRedirectUri } from '../src/features/aggregator/spotifyClient';
 import { formatBytesMb, getInstalledAppVersion } from '../src/features/updater/githubUpdater';
 import { useSonixStore } from '../src/state/SonixStore';
-import { COLOR_THEME_LIST } from '../src/theme/palettes';
+import { buildThemePaletteFromCustom, COLOR_THEME_LIST } from '../src/theme/palettes';
 import { useSonixTheme } from '../src/theme/ThemeContext';
 import { applyWebStyle, getSurfaceTokens, UI_STYLE_LIST } from '../src/theme/uiStyles';
-import type { ContentLanguage, UILanguage } from '../src/types';
+import type { AppearanceMode, ContentLanguage, CustomPalette, UILanguage } from '../src/types';
 
 type SectionKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
+type StudioTab = 'styles' | 'palettes' | 'effects';
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const {
     settings,
     updateSettings,
+    saveCustomPalette,
+    deleteCustomPalette,
+    duplicateCustomPalette,
+    resetThemeToDefaults,
     currentTrack,
     refreshLiveCatalog,
     connectSpotifyPKCE,
@@ -54,7 +65,7 @@ export default function SettingsScreen() {
     installAppUpdate,
     cancelAppUpdateDownload,
   } = useSonixStore();
-  const { palette, uiStyle, t, isRTL, formFactor } = useSonixTheme();
+  const { palette, uiStyle, effects, typography, t, isRTL, formFactor } = useSonixTheme();
   const [openSections, setOpenSections] = useState<Record<SectionKey, boolean>>({
     A: true,
     B: true,
@@ -64,8 +75,14 @@ export default function SettingsScreen() {
     F: true,
     G: true,
   });
+  const [studioTab, setStudioTab] = useState<StudioTab>('styles');
+  const [editingCustomPalette, setEditingCustomPalette] = useState<CustomPalette | null>(null);
+  const [showCustomEditor, setShowCustomEditor] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const installedVersion = getInstalledAppVersion();
+
+  // Remember initial theme when opening Settings so "Compare" toggle in Live Preview compares current vs starting!
+  const initialSnapshot = useMemo(() => ({ style: uiStyle, pal: palette }), []);
 
   const toggleSec = (key: SectionKey) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -132,7 +149,10 @@ export default function SettingsScreen() {
       <ScrollView
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="always"
-        contentContainerStyle={styles.container}
+        contentContainerStyle={[
+          styles.container,
+          { paddingBottom: Math.max(insets.bottom, 24) + 48 },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         {/* A. Languages & Offline Auto-Translation */}
@@ -197,211 +217,505 @@ export default function SettingsScreen() {
           )}
         </SonixCard>
 
-        {/* B. UI Design Style & Artistic Theme Studio */}
+        {/* B. 3-LAYER MULTI-STYLE THEME ENGINE & APPEARANCE STUDIO */}
         <SonixCard elevated>
           <AnimatedPressable onPress={() => toggleSec('B')} style={styles.secHeader}>
             <Text style={[styles.secTitle, { color: palette.primary }]}>
-              {t.settings.secDesignStudio}
+              {t.settings.secDesignStudio} (8 Styles × 16+ Palettes)
             </Text>
             <ChevronIcon size={16} color={palette.textMuted} open={openSections.B} />
           </AnimatedPressable>
 
           {openSections.B && (
             <View style={styles.secBody}>
-              <Text style={[styles.subHeading, { color: palette.text }]}>
-                {t.settings.uiStyleTitle}
-              </Text>
-              <View style={styles.styleGrid}>
-                {UI_STYLE_LIST.map((desc) => {
-                  const selected = settings.uiStyle === desc.id;
-                  const previewTokens = getSurfaceTokens(desc.id, palette, {
-                    variant: selected ? 'active' : 'card',
-                    allowHeavyBlur: formFactor.allowRealtimeBlur,
-                  });
-                  return (
-                    <AnimatedPressable
-                      key={desc.id}
-                      haptic
-                      onPress={() => updateSettings({ uiStyle: desc.id })}
-                      style={[
-                        styles.styleCard,
-                        applyWebStyle(previewTokens.container, previewTokens.webExtra),
-                      ]}
-                    >
-                      <View style={styles.styleCardTop}>
-                        <Text
-                          style={{
-                            color: selected ? palette.textOnPrimary : palette.primary,
-                            fontSize: 10,
-                            fontWeight: '900',
-                            textTransform: 'uppercase',
-                          }}
-                        >
-                          {desc.badge}
-                        </Text>
-                        {selected && <CheckIcon size={13} color={palette.textOnPrimary} />}
-                      </View>
-                      <Text
-                        style={{
-                          color: selected ? palette.textOnPrimary : palette.text,
-                          fontSize: 13.5,
-                          fontWeight: '900',
-                          marginTop: 4,
-                        }}
-                      >
-                        {desc.name}
-                      </Text>
-                      <Text
-                        style={{
-                          color: selected ? palette.textOnPrimary : palette.textMuted,
-                          fontSize: 10.5,
-                          marginTop: 3,
-                          opacity: selected ? 0.9 : 0.85,
-                        }}
-                        numberOfLines={2}
-                      >
-                        {desc.tagline}
-                      </Text>
-                    </AnimatedPressable>
-                  );
-                })}
-              </View>
+              {/* Live Interactive Miniature App Preview */}
+              <ThemePreviewCard
+                previewStyle={uiStyle}
+                previewPalette={palette}
+                currentStyle={initialSnapshot.style}
+                currentPalette={initialSnapshot.pal}
+                effects={effects}
+                hasUnsavedChanges={false}
+                onReset={resetThemeToDefaults}
+              />
 
-              {/* Dedicated Full-App Dynamic Cover Theme Toggle */}
-              <View
-                style={[
-                  styles.coverThemeBanner,
-                  {
-                    backgroundColor: palette.surfaceElevated,
-                    borderColor: settings.dynamicCoverTheme ? palette.primary : palette.border,
-                  },
-                ]}
-              >
-                <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <PaletteIcon size={16} color={palette.primary} />
-                    <Text style={{ color: palette.text, fontWeight: '900', fontSize: 14, flex: 1 }}>
-                      {t.settings.dynamicCoverToggle}
-                    </Text>
-                  </View>
-                  <Text style={{ color: palette.textMuted, fontSize: 11.5, marginTop: 3 }}>
-                    {t.settings.dynamicCoverDesc}
-                  </Text>
-                  <View style={{ flexDirection: 'row', gap: 6, marginTop: 6, alignItems: 'center' }}>
-                    {(currentTrack?.coverColors ?? ['#0284C7', '#38BDF8', '#A855F7']).map((col, idx) => (
-                      <View
-                        key={idx}
-                        style={{
-                          width: 14,
-                          height: 14,
-                          borderRadius: 7,
-                          backgroundColor: col,
-                          borderWidth: 1,
-                          borderColor: '#FFF',
-                        }}
-                      />
-                    ))}
-                    <Text style={{ color: palette.primary, fontSize: 11, fontWeight: '800' }} numberOfLines={1}>
-                      {currentTrack?.title || 'Active Cover Art'}
-                    </Text>
-                  </View>
-                </View>
-                <SonixToggle
-                  value={settings.dynamicCoverTheme}
-                  onValueChange={(v) => updateSettings({ dynamicCoverTheme: v })}
+              {/* 3-Layer Appearance Studio Selector Tabs */}
+              <View style={{ flexDirection: 'row', gap: 6, marginTop: 4 }}>
+                <SonixButton
+                  label="Styles (8)"
+                  active={studioTab === 'styles'}
+                  compact
+                  onPress={() => setStudioTab('styles')}
+                  style={{ flex: 1 }}
+                />
+                <SonixButton
+                  label="Palettes (16)"
+                  active={studioTab === 'palettes'}
+                  compact
+                  onPress={() => setStudioTab('palettes')}
+                  style={{ flex: 1 }}
+                />
+                <SonixButton
+                  label="Effects"
+                  active={studioTab === 'effects'}
+                  compact
+                  onPress={() => setStudioTab('effects')}
+                  style={{ flex: 1 }}
                 />
               </View>
 
-              <Text style={[styles.subHeading, { color: palette.text, marginTop: 6 }]}>
-                {t.settings.colorThemesTitle}
-              </Text>
-              <View style={styles.swatchGrid}>
-                {COLOR_THEME_LIST.map((theme) => {
-                  const active = !settings.dynamicCoverTheme && settings.colorTheme === theme.id;
-                  return (
-                    <AnimatedPressable
-                      key={theme.id}
-                      haptic
-                      onPress={() =>
-                        updateSettings({
-                          colorTheme: theme.id as typeof settings.colorTheme,
-                          dynamicCoverTheme: false,
-                        })
-                      }
-                      style={[
-                        styles.swatchCard,
-                        {
-                          backgroundColor: theme.surface,
-                          borderColor: active ? theme.primary : theme.border,
-                          borderWidth: active ? 2.5 : 1,
-                        },
-                      ]}
-                    >
-                      <View style={{ flexDirection: 'row', gap: 5, marginBottom: 6 }}>
-                        <View style={[styles.swatchDot, { backgroundColor: theme.primary }]} />
-                        <View style={[styles.swatchDot, { backgroundColor: theme.secondary }]} />
-                        <View style={[styles.swatchDot, { backgroundColor: theme.accent }]} />
+              {/* LAYER 1: 8 DESIGN STYLES GRID */}
+              {studioTab === 'styles' && (
+                <View style={{ gap: 10 }}>
+                  <Text style={[styles.subHeading, { color: palette.text }]}>
+                    Design Style Architecture (Independent of Color Palette)
+                  </Text>
+                  <View style={styles.styleGrid}>
+                    {UI_STYLE_LIST.map((desc) => {
+                      const selected = settings.uiStyle === desc.id;
+                      const previewTokens = getSurfaceTokens(desc.id, palette, {
+                        variant: selected ? 'active' : 'card',
+                        allowHeavyBlur: formFactor.allowRealtimeBlur,
+                        effects,
+                      });
+                      return (
+                        <AnimatedPressable
+                          key={desc.id}
+                          haptic
+                          onPress={() => updateSettings({ uiStyle: desc.id })}
+                          style={[
+                            styles.styleCard,
+                            applyWebStyle(previewTokens.container, previewTokens.webExtra),
+                          ]}
+                        >
+                          <View style={styles.styleCardTop}>
+                            <View style={{ flexDirection: 'row', gap: 4 }}>
+                              {desc.previewAccentColors.map((col, idx) => (
+                                <View
+                                  key={idx}
+                                  style={{
+                                    width: 8,
+                                    height: 8,
+                                    borderRadius: 4,
+                                    backgroundColor: col,
+                                    borderWidth: 0.6,
+                                    borderColor: 'rgba(255,255,255,0.5)',
+                                  }}
+                                />
+                              ))}
+                            </View>
+                            {selected ? (
+                              <CheckIcon size={13} color={palette.textOnPrimary} />
+                            ) : (
+                              <Text
+                                style={{
+                                  color: palette.primary,
+                                  fontSize: 9,
+                                  fontWeight: '900',
+                                }}
+                              >
+                                {desc.badge}
+                              </Text>
+                            )}
+                          </View>
+                          <Text
+                            style={{
+                              color: selected ? palette.textOnPrimary : palette.text,
+                              fontSize: 13.5,
+                              fontWeight: '900',
+                              marginTop: 6,
+                            }}
+                          >
+                            {desc.name}
+                          </Text>
+                          <Text
+                            style={{
+                              color: selected ? palette.textOnPrimary : palette.textMuted,
+                              fontSize: 10.5,
+                              marginTop: 3,
+                              opacity: selected ? 0.92 : 0.85,
+                            }}
+                            numberOfLines={2}
+                          >
+                            {desc.tagline}
+                          </Text>
+                        </AnimatedPressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+
+              {/* LAYER 2: 16 PREDEFINED PALETTES + CUSTOM PALETTE EDITOR + DYNAMIC COVER */}
+              {studioTab === 'palettes' && (
+                <View style={{ gap: 12 }}>
+                  {/* Dynamic Cover Chameleon Banner */}
+                  <View
+                    style={[
+                      styles.coverThemeBanner,
+                      {
+                        backgroundColor: palette.surfaceElevated,
+                        borderColor: settings.dynamicCoverTheme ? palette.primary : palette.border,
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <PaletteIcon size={16} color={palette.primary} />
+                        <Text style={{ color: palette.text, fontWeight: '900', fontSize: 13.5, flex: 1 }}>
+                          {t.settings.dynamicCoverToggle}
+                        </Text>
                       </View>
-                      <Text style={{ color: theme.text, fontWeight: '900', fontSize: 12 }} numberOfLines={1}>
-                        {theme.name}
+                      <Text style={{ color: palette.textMuted, fontSize: 11, marginTop: 2 }}>
+                        {t.settings.dynamicCoverDesc}
                       </Text>
-                      <Text style={{ color: theme.textMuted, fontSize: 10 }} numberOfLines={1}>
-                        {theme.isDark ? 'Dark' : 'Light'}
-                      </Text>
-                    </AnimatedPressable>
-                  );
-                })}
-              </View>
+                      <View style={{ flexDirection: 'row', gap: 6, marginTop: 6, alignItems: 'center' }}>
+                        {(currentTrack?.coverColors ?? ['#0284C7', '#38BDF8', '#A855F7']).map((col, idx) => (
+                          <View
+                            key={idx}
+                            style={{
+                              width: 13,
+                              height: 13,
+                              borderRadius: 7,
+                              backgroundColor: col,
+                              borderWidth: 1,
+                              borderColor: '#FFF',
+                            }}
+                          />
+                        ))}
+                        <Text style={{ color: palette.primary, fontSize: 11, fontWeight: '800' }} numberOfLines={1}>
+                          {currentTrack?.title || 'Active Cover Art'}
+                        </Text>
+                      </View>
+                    </View>
+                    <SonixToggle
+                      value={settings.dynamicCoverTheme}
+                      onValueChange={(v) => updateSettings({ dynamicCoverTheme: v })}
+                    />
+                  </View>
 
-              <Text style={[styles.label, { color: palette.text, marginTop: 8 }]}>
-                Custom App Icon (Android 13+ Monochrome Ready)
-              </Text>
-              <View style={styles.wrapRow}>
-                {(['crystal-3d', 'monochrome', 'obsidian-gold', 'cyber-neon'] as const).map((iconVar) => (
-                  <SonixPill
-                    key={iconVar}
-                    label={iconVar}
-                    active={settings.appIconVariant === iconVar}
-                    onPress={() => updateSettings({ appIconVariant: iconVar })}
+                  {/* 16 Predefined Semantic Palettes */}
+                  <Text style={[styles.subHeading, { color: palette.text }]}>
+                    16 Predefined Semantic Palettes
+                  </Text>
+                  <View style={styles.swatchGrid}>
+                    {COLOR_THEME_LIST.map((theme) => {
+                      const active =
+                        !settings.dynamicCoverTheme &&
+                        !settings.activeCustomPaletteId &&
+                        settings.colorTheme === theme.id;
+                      return (
+                        <AnimatedPressable
+                          key={theme.id}
+                          haptic
+                          onPress={() =>
+                            updateSettings({
+                              colorTheme: theme.id as typeof settings.colorTheme,
+                              activeCustomPaletteId: null,
+                              dynamicCoverTheme: false,
+                            })
+                          }
+                          style={[
+                            styles.swatchCard,
+                            {
+                              backgroundColor: theme.surface,
+                              borderColor: active ? theme.primary : theme.border,
+                              borderWidth: active ? 2.5 : 1,
+                            },
+                          ]}
+                        >
+                          <View style={{ flexDirection: 'row', gap: 5, marginBottom: 6 }}>
+                            <View style={[styles.swatchDot, { backgroundColor: theme.primary }]} />
+                            <View style={[styles.swatchDot, { backgroundColor: theme.secondary }]} />
+                            <View style={[styles.swatchDot, { backgroundColor: theme.accent }]} />
+                          </View>
+                          <Text style={{ color: theme.text, fontWeight: '900', fontSize: 12 }} numberOfLines={1}>
+                            {theme.name}
+                          </Text>
+                          <Text style={{ color: theme.textMuted, fontSize: 10 }} numberOfLines={1}>
+                            {theme.isDark ? 'Dark' : 'Light'}
+                          </Text>
+                        </AnimatedPressable>
+                      );
+                    })}
+                  </View>
+
+                  {/* Saved Custom Palettes Manager + Editor */}
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
+                    <Text style={[styles.subHeading, { color: palette.text }]}>
+                      Custom User Palettes ({settings.customPalettes.length})
+                    </Text>
+                    <SonixButton
+                      label={showCustomEditor ? 'Close Editor' : '+ Create Custom'}
+                      active={!showCustomEditor}
+                      compact
+                      onPress={() => {
+                        setEditingCustomPalette(null);
+                        setShowCustomEditor((v) => !v);
+                      }}
+                    />
+                  </View>
+
+                  {showCustomEditor && (
+                    <CustomPaletteEditor
+                      initialPalette={editingCustomPalette}
+                      onSave={(cp) => {
+                        saveCustomPalette(cp, true);
+                        setShowCustomEditor(false);
+                        setEditingCustomPalette(null);
+                      }}
+                      onCancel={() => {
+                        setShowCustomEditor(false);
+                        setEditingCustomPalette(null);
+                      }}
+                    />
+                  )}
+
+                  {settings.customPalettes.length > 0 && (
+                    <View style={{ gap: 8 }}>
+                      {settings.customPalettes.map((cp) => {
+                        const resolvedCp = buildThemePaletteFromCustom(cp);
+                        const isActive =
+                          !settings.dynamicCoverTheme && settings.activeCustomPaletteId === cp.id;
+                        return (
+                          <View
+                            key={cp.id}
+                            style={[
+                              styles.customPaletteRow,
+                              {
+                                backgroundColor: resolvedCp.surface,
+                                borderColor: isActive ? resolvedCp.primary : resolvedCp.border,
+                                borderWidth: isActive ? 2 : 1,
+                              },
+                            ]}
+                          >
+                            <Pressable
+                              onPress={() =>
+                                updateSettings({
+                                  activeCustomPaletteId: cp.id,
+                                  dynamicCoverTheme: false,
+                                })
+                              }
+                              style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+                            >
+                              <View style={{ flexDirection: 'row', gap: 4 }}>
+                                <View style={[styles.swatchDot, { backgroundColor: cp.primary }]} />
+                                <View style={[styles.swatchDot, { backgroundColor: cp.secondary }]} />
+                                <View style={[styles.swatchDot, { backgroundColor: cp.accent }]} />
+                              </View>
+                              <View style={{ flex: 1 }}>
+                                <Text style={{ color: resolvedCp.textPrimary, fontWeight: '900', fontSize: 13 }} numberOfLines={1}>
+                                  {cp.name}
+                                </Text>
+                                <Text style={{ color: resolvedCp.textSecondary, fontSize: 10.5 }}>
+                                  {cp.isDark ? 'Dark' : 'Light'} • {cp.gradientDirection}
+                                </Text>
+                              </View>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => {
+                                setEditingCustomPalette(cp);
+                                setShowCustomEditor(true);
+                              }}
+                              style={{ padding: 6 }}
+                              accessibilityLabel="Edit palette"
+                            >
+                              <PaletteIcon size={15} color={resolvedCp.primary} />
+                            </Pressable>
+                            <Pressable
+                              onPress={() => duplicateCustomPalette(cp.id)}
+                              style={{ padding: 6 }}
+                              accessibilityLabel="Duplicate palette"
+                            >
+                              <CopyIcon size={15} color={resolvedCp.textSecondary} />
+                            </Pressable>
+                            <Pressable
+                              onPress={() => deleteCustomPalette(cp.id)}
+                              style={{ padding: 6 }}
+                              accessibilityLabel="Delete palette"
+                            >
+                              <TrashIcon size={15} color={palette.danger} />
+                            </Pressable>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {/* LAYER 3: MODE, EFFECTS & TYPOGRAPHY CONTROLS */}
+              {studioTab === 'effects' && (
+                <View style={{ gap: 12 }}>
+                  <Text style={[styles.subHeading, { color: palette.text }]}>
+                    Appearance Mode
+                  </Text>
+                  <View style={styles.wrapRow}>
+                    {(['dark', 'light', 'system'] as AppearanceMode[]).map((m) => (
+                      <SonixPill
+                        key={m}
+                        label={m === 'dark' ? 'Dark Mode' : m === 'light' ? 'Light Mode' : 'System Auto'}
+                        active={effects.appearanceMode === m}
+                        onPress={() => updateSettings({ themeEffects: { ...effects, appearanceMode: m } })}
+                      />
+                    ))}
+                  </View>
+
+                  <SonixSlider
+                    label="Blur Intensity (Glass / Liquid / Dreamy)"
+                    valueLabel={`${effects.blurIntensity}%`}
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={effects.blurIntensity}
+                    onChange={(v) => updateSettings({ themeEffects: { ...effects, blurIntensity: v } })}
                   />
-                ))}
-              </View>
+                  <SonixSlider
+                    label="Shadow & Glow Intensity"
+                    valueLabel={`${effects.shadowIntensity}%`}
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={effects.shadowIntensity}
+                    onChange={(v) => updateSettings({ themeEffects: { ...effects, shadowIntensity: v } })}
+                  />
+                  <SonixSlider
+                    label="Corner Radius Scale"
+                    valueLabel={`${effects.cornerRadiusScale.toFixed(2)}x`}
+                    min={0.5}
+                    max={1.5}
+                    step={0.05}
+                    value={effects.cornerRadiusScale}
+                    onChange={(v) =>
+                      updateSettings({
+                        themeEffects: { ...effects, cornerRadiusScale: Number(v.toFixed(2)) },
+                      })
+                    }
+                  />
+                  <SonixSlider
+                    label="Surface Transparency Level"
+                    valueLabel={`${effects.transparencyLevel}%`}
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={effects.transparencyLevel}
+                    onChange={(v) => updateSettings({ themeEffects: { ...effects, transparencyLevel: v } })}
+                  />
 
-              <ToggleRow
-                label="Auto Theme Schedule (Daylight / AMOLED Night)"
-                value={settings.autoThemeSchedule}
-                onChange={(v) => updateSettings({ autoThemeSchedule: v })}
-                textColor={palette.text}
-                isRTL={isRTL}
-              />
-              <ToggleRow
-                label="High-Contrast Mode (WCAG AAA)"
-                value={settings.highContrastMode}
-                onChange={(v) => updateSettings({ highContrastMode: v })}
-                textColor={palette.text}
-                isRTL={isRTL}
-              />
-              <ToggleRow
-                label="Battery Saver (<20% — Pauses Heavy Blur/Shaders)"
-                value={settings.batterySaverMode}
-                onChange={(v) => updateSettings({ batterySaverMode: v })}
-                textColor={palette.text}
-                isRTL={isRTL}
-              />
-              <ToggleRow
-                label="One-Hand Mode (Android Compact Ergonomics)"
-                value={settings.oneHandMode}
-                onChange={(v) => updateSettings({ oneHandMode: v })}
-                textColor={palette.text}
-                isRTL={isRTL}
-              />
-              <ToggleRow
-                label="Android Material You / Monet Sync"
-                value={settings.materialYouSync}
-                onChange={(v) => updateSettings({ materialYouSync: v })}
-                textColor={palette.text}
-                isRTL={isRTL}
-              />
+                  <Text style={[styles.label, { color: palette.text }]}>Animation Intensity</Text>
+                  <View style={styles.wrapRow}>
+                    {(['off', 'subtle', 'rich'] as const).map((lvl) => (
+                      <SonixPill
+                        key={lvl}
+                        label={lvl.toUpperCase()}
+                        active={effects.animationIntensity === lvl}
+                        onPress={() => updateSettings({ themeEffects: { ...effects, animationIntensity: lvl } })}
+                      />
+                    ))}
+                  </View>
+
+                  <Text style={[styles.subHeading, { color: palette.text, marginTop: 4 }]}>
+                    Typography Customization
+                  </Text>
+                  <View style={styles.wrapRow}>
+                    {(['System', 'Serif', 'Monospace'] as const).map((fam) => (
+                      <SonixPill
+                        key={fam}
+                        label={fam}
+                        active={typography.fontFamily === fam}
+                        onPress={() => updateSettings({ typography: { ...typography, fontFamily: fam } })}
+                      />
+                    ))}
+                  </View>
+                  <SonixSlider
+                    label="Global Font Scale"
+                    valueLabel={`${Math.round(typography.fontScale * 100)}%`}
+                    min={0.9}
+                    max={1.15}
+                    step={0.05}
+                    value={typography.fontScale}
+                    onChange={(v) =>
+                      updateSettings({
+                        typography: { ...typography, fontScale: Number(v.toFixed(2)) },
+                      })
+                    }
+                  />
+                  <View style={styles.wrapRow}>
+                    {(['compact', 'comfortable', 'spacious'] as const).map((den) => (
+                      <SonixPill
+                        key={den}
+                        label={`Density: ${den}`}
+                        active={typography.textDensity === den}
+                        onPress={() => updateSettings({ typography: { ...typography, textDensity: den } })}
+                      />
+                    ))}
+                  </View>
+
+                  <ToggleRow
+                    label="Dynamic Accent Effects"
+                    value={effects.dynamicAccentEffects}
+                    onChange={(v) => updateSettings({ themeEffects: { ...effects, dynamicAccentEffects: v } })}
+                    textColor={palette.text}
+                    isRTL={isRTL}
+                  />
+                  <ToggleRow
+                    label="Background Animations"
+                    value={effects.backgroundAnimations}
+                    onChange={(v) => updateSettings({ themeEffects: { ...effects, backgroundAnimations: v } })}
+                    textColor={palette.text}
+                    isRTL={isRTL}
+                  />
+                  <ToggleRow
+                    label="Auto Theme Schedule (Daylight / Midnight OLED)"
+                    value={settings.autoThemeSchedule}
+                    onChange={(v) => updateSettings({ autoThemeSchedule: v })}
+                    textColor={palette.text}
+                    isRTL={isRTL}
+                  />
+                  <ToggleRow
+                    label="High-Contrast Mode (WCAG AAA)"
+                    value={settings.highContrastMode}
+                    onChange={(v) => updateSettings({ highContrastMode: v })}
+                    textColor={palette.text}
+                    isRTL={isRTL}
+                  />
+                  <ToggleRow
+                    label="Battery Saver (<20% — Pauses Heavy Blur/Shaders)"
+                    value={settings.batterySaverMode}
+                    onChange={(v) => updateSettings({ batterySaverMode: v })}
+                    textColor={palette.text}
+                    isRTL={isRTL}
+                  />
+                  <ToggleRow
+                    label="One-Hand Mode (Android Compact Ergonomics)"
+                    value={settings.oneHandMode}
+                    onChange={(v) => updateSettings({ oneHandMode: v })}
+                    textColor={palette.text}
+                    isRTL={isRTL}
+                  />
+                  <ToggleRow
+                    label="Android Material You / Monet Sync"
+                    value={settings.materialYouSync}
+                    onChange={(v) => updateSettings({ materialYouSync: v })}
+                    textColor={palette.text}
+                    isRTL={isRTL}
+                  />
+
+                  <Text style={[styles.label, { color: palette.text, marginTop: 4 }]}>
+                    Custom App Icon (Android 13+ Monochrome Ready)
+                  </Text>
+                  <View style={styles.wrapRow}>
+                    {(['crystal-3d', 'monochrome', 'obsidian-gold', 'cyber-neon'] as const).map((iconVar) => (
+                      <SonixPill
+                        key={iconVar}
+                        label={iconVar}
+                        active={settings.appIconVariant === iconVar}
+                        onPress={() => updateSettings({ appIconVariant: iconVar })}
+                      />
+                    ))}
+                  </View>
+                </View>
+              )}
             </View>
           )}
         </SonixCard>
@@ -1034,6 +1348,14 @@ const styles = StyleSheet.create({
     width: 14,
     height: 14,
     borderRadius: 7,
+  },
+  customPaletteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
   },
   toggleRow: {
     flexDirection: 'row',

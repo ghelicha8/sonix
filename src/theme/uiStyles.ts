@@ -1,423 +1,458 @@
 import type { ViewStyle } from 'react-native';
-import type { ThemePalette, UIStyleId } from '../types';
+import type { ThemeEffectsSettings, ThemePalette, UIStyleId } from '../types';
+import { hexToRgb, mixHex } from './coverThemeEngine';
+
+const IS_WEB_RUNTIME = typeof window !== 'undefined' && typeof document !== 'undefined';
 
 export interface UIStyleDescriptor {
   id: UIStyleId;
   name: string;
   tagline: string;
   badge: string;
-  borderRadiusCard: number;
-  borderRadiusButton: number;
-  borderRadiusPill: number;
+  radiusCard: number;
+  radiusButton: number;
+  radiusPill: number;
   borderWidth: number;
+  supportsGlassBlur: boolean;
+  supportsCyberGlow: boolean;
+  supportsNeumorphicSoft: boolean;
+  supportsRetroVinyl: boolean;
+  supportsGradientFill: boolean;
+  supportsLiquidFlow: boolean;
+  supportsDreamyAura: boolean;
   pressScale: number;
   pressTranslateX: number;
   pressTranslateY: number;
-  supportsHardwareLed: boolean;
-  supportsSketchFrame: boolean;
-  supportsPlasmaBloom: boolean;
-  supportsBackdropBlur: boolean;
-  shadowDepth: 'soft' | 'plush' | 'embossed' | 'beveled' | 'rack' | 'hard' | 'neon' | 'ink';
+  defaultNavStyle: 'floating-pill' | 'sleek-bar' | 'cyber-dock' | 'retro-deck';
+  previewAccentColors: [string, string, string];
 }
 
 export const UI_STYLES: Record<UIStyleId, UIStyleDescriptor> = {
-  glassmorphism: {
-    id: 'glassmorphism',
-    name: 'Glassmorphism',
-    tagline: 'Frosted obsidian glass, blur(22px), luminous 1px borders',
-    badge: 'Signature',
-    borderRadiusCard: 22,
-    borderRadiusButton: 16,
-    borderRadiusPill: 999,
+  minimalism: {
+    id: 'minimalism',
+    name: 'Minimalism',
+    tagline: 'Pure Swiss geometry, airy whitespace & crisp hairlines',
+    badge: 'CLEAN',
+    radiusCard: 16,
+    radiusButton: 12,
+    radiusPill: 999,
     borderWidth: 1,
-    pressScale: 0.94,
+    supportsGlassBlur: false,
+    supportsCyberGlow: false,
+    supportsNeumorphicSoft: false,
+    supportsRetroVinyl: false,
+    supportsGradientFill: false,
+    supportsLiquidFlow: false,
+    supportsDreamyAura: false,
+    pressScale: 0.98,
     pressTranslateX: 0,
     pressTranslateY: 0,
-    supportsHardwareLed: false,
-    supportsSketchFrame: false,
-    supportsPlasmaBloom: false,
-    supportsBackdropBlur: true,
-    shadowDepth: 'soft',
+    defaultNavStyle: 'sleek-bar',
+    previewAccentColors: ['#F8FAFC', '#CBD5E1', '#18181B'],
   },
-  claymorphism: {
-    id: 'claymorphism',
-    name: 'Claymorphism',
-    tagline: 'Inflated 3D clay pillows, double inner+outer plush shadows, 28px radii',
-    badge: '3D Plush',
-    borderRadiusCard: 28,
-    borderRadiusButton: 24,
-    borderRadiusPill: 999,
-    borderWidth: 1.5,
-    pressScale: 0.92,
-    pressTranslateX: 0,
-    pressTranslateY: 2,
-    supportsHardwareLed: false,
-    supportsSketchFrame: false,
-    supportsPlasmaBloom: false,
-    supportsBackdropBlur: false,
-    shadowDepth: 'plush',
+  cyberpunk: {
+    id: 'cyberpunk',
+    name: 'Cyberpunk',
+    tagline: 'Sharp angular frames, electric neon rims & HUD glow',
+    badge: 'NEON HUD',
+    radiusCard: 10,
+    radiusButton: 8,
+    radiusPill: 6,
+    borderWidth: 1.75,
+    supportsGlassBlur: true,
+    supportsCyberGlow: true,
+    supportsNeumorphicSoft: false,
+    supportsRetroVinyl: false,
+    supportsGradientFill: false,
+    supportsLiquidFlow: false,
+    supportsDreamyAura: false,
+    pressScale: 0.96,
+    pressTranslateX: 1,
+    pressTranslateY: 1,
+    defaultNavStyle: 'cyber-dock',
+    previewAccentColors: ['#00E5FF', '#FF2A85', '#7C3AED'],
   },
   neumorphism: {
     id: 'neumorphism',
     name: 'Neumorphism',
-    tagline: 'Extruded/debossed surfaces sculpted from the base canvas',
-    badge: 'Soft Relief',
-    borderRadiusCard: 24,
-    borderRadiusButton: 18,
-    borderRadiusPill: 999,
+    tagline: 'Tactile soft-extruded surfaces & pillowy depth',
+    badge: 'SOFT 3D',
+    radiusCard: 24,
+    radiusButton: 18,
+    radiusPill: 999,
     borderWidth: 1,
-    pressScale: 0.96,
+    supportsGlassBlur: false,
+    supportsCyberGlow: false,
+    supportsNeumorphicSoft: true,
+    supportsRetroVinyl: false,
+    supportsGradientFill: false,
+    supportsLiquidFlow: false,
+    supportsDreamyAura: false,
+    pressScale: 0.97,
     pressTranslateX: 0,
     pressTranslateY: 1,
-    supportsHardwareLed: false,
-    supportsSketchFrame: false,
-    supportsPlasmaBloom: false,
-    supportsBackdropBlur: false,
-    shadowDepth: 'embossed',
+    defaultNavStyle: 'floating-pill',
+    previewAccentColors: ['#E2E8F0', '#94A3B8', '#334155'],
   },
-  skeuomorphism: {
-    id: 'skeuomorphism',
-    name: 'Skeuomorphism',
-    tagline: 'Tactile beveled glass, brushed trim & realistic specular highlights',
-    badge: 'Tactile',
-    borderRadiusCard: 16,
-    borderRadiusButton: 12,
-    borderRadiusPill: 14,
-    borderWidth: 1.5,
-    pressScale: 0.95,
-    pressTranslateX: 0,
-    pressTranslateY: 2,
-    supportsHardwareLed: false,
-    supportsSketchFrame: false,
-    supportsPlasmaBloom: false,
-    supportsBackdropBlur: false,
-    shadowDepth: 'beveled',
-  },
-  'skeuomorphic-hardware': {
-    id: 'skeuomorphic-hardware',
-    name: 'Skeuomorphic Hardware',
-    tagline: 'Pro audio rack, brushed titanium, LCD readouts, LED VU & knobs',
-    badge: 'Pro Rack',
-    borderRadiusCard: 10,
-    borderRadiusButton: 8,
-    borderRadiusPill: 6,
+  'retro-vintage': {
+    id: 'retro-vintage',
+    name: 'Retro / Vintage',
+    tagline: 'Warm vinyl hi-fi deck, classic bevels & analog VU',
+    badge: 'VINYL',
+    radiusCard: 12,
+    radiusButton: 10,
+    radiusPill: 10,
     borderWidth: 2,
-    pressScale: 0.96,
-    pressTranslateX: 0,
-    pressTranslateY: 2,
-    supportsHardwareLed: true,
-    supportsSketchFrame: false,
-    supportsPlasmaBloom: false,
-    supportsBackdropBlur: false,
-    shadowDepth: 'rack',
-  },
-  'neo-brutalism': {
-    id: 'neo-brutalism',
-    name: 'Neo-Brutalism',
-    tagline: 'Thick 3px crisp borders, hard 4px 4px 0 offset shadows, bold framing',
-    badge: 'Bold Grid',
-    borderRadiusCard: 6,
-    borderRadiusButton: 4,
-    borderRadiusPill: 4,
-    borderWidth: 3,
-    pressScale: 0.99,
-    pressTranslateX: 4,
-    pressTranslateY: 4,
-    supportsHardwareLed: false,
-    supportsSketchFrame: false,
-    supportsPlasmaBloom: false,
-    supportsBackdropBlur: false,
-    shadowDepth: 'hard',
-  },
-  'plasma-glow': {
-    id: 'plasma-glow',
-    name: 'Plasma Glow',
-    tagline: 'Ionized electric neon luminescence & bass-reactive energy bloom',
-    badge: 'Ionized',
-    borderRadiusCard: 24,
-    borderRadiusButton: 18,
-    borderRadiusPill: 999,
-    borderWidth: 1.5,
-    pressScale: 0.92,
-    pressTranslateX: 0,
-    pressTranslateY: 0,
-    supportsHardwareLed: false,
-    supportsSketchFrame: false,
-    supportsPlasmaBloom: true,
-    supportsBackdropBlur: true,
-    shadowDepth: 'neon',
-  },
-  'hand-drawn-sketch': {
-    id: 'hand-drawn-sketch',
-    name: 'Hand-drawn Sketch',
-    tagline: 'Organic hand-inked SVG frames, paper grain & expressive offset strokes',
-    badge: 'Artisan Ink',
-    borderRadiusCard: 14,
-    borderRadiusButton: 12,
-    borderRadiusPill: 16,
-    borderWidth: 2,
-    pressScale: 0.95,
+    supportsGlassBlur: false,
+    supportsCyberGlow: false,
+    supportsNeumorphicSoft: false,
+    supportsRetroVinyl: true,
+    supportsGradientFill: false,
+    supportsLiquidFlow: false,
+    supportsDreamyAura: false,
+    pressScale: 0.97,
     pressTranslateX: 1,
     pressTranslateY: 2,
-    supportsHardwareLed: false,
-    supportsSketchFrame: true,
-    supportsPlasmaBloom: false,
-    supportsBackdropBlur: false,
-    shadowDepth: 'ink',
+    defaultNavStyle: 'retro-deck',
+    previewAccentColors: ['#EAB308', '#D97706', '#78350F'],
+  },
+  'gradient-ui': {
+    id: 'gradient-ui',
+    name: 'Gradient UI',
+    tagline: 'Vivid multi-stop chromatic depth & luminous pills',
+    badge: 'PRISM',
+    radiusCard: 22,
+    radiusButton: 18,
+    radiusPill: 999,
+    borderWidth: 1.25,
+    supportsGlassBlur: true,
+    supportsCyberGlow: false,
+    supportsNeumorphicSoft: false,
+    supportsRetroVinyl: false,
+    supportsGradientFill: true,
+    supportsLiquidFlow: false,
+    supportsDreamyAura: false,
+    pressScale: 0.96,
+    pressTranslateX: 0,
+    pressTranslateY: 0,
+    defaultNavStyle: 'floating-pill',
+    previewAccentColors: ['#8B5CF6', '#EC4899', '#38BDF8'],
+  },
+  'liquid-ui': {
+    id: 'liquid-ui',
+    name: 'Liquid UI',
+    tagline: 'Fluid glossy jelly capsules & organic wave flow',
+    badge: 'LIQUID',
+    radiusCard: 28,
+    radiusButton: 24,
+    radiusPill: 999,
+    borderWidth: 1.35,
+    supportsGlassBlur: true,
+    supportsCyberGlow: false,
+    supportsNeumorphicSoft: false,
+    supportsRetroVinyl: false,
+    supportsGradientFill: false,
+    supportsLiquidFlow: true,
+    supportsDreamyAura: false,
+    pressScale: 0.95,
+    pressTranslateX: 0,
+    pressTranslateY: 1,
+    defaultNavStyle: 'floating-pill',
+    previewAccentColors: ['#22D3EE', '#818CF8', '#F472B6'],
+  },
+  'dreamy-fantasy': {
+    id: 'dreamy-fantasy',
+    name: 'Dreamy / Fantasy',
+    tagline: 'Celestial moonlight, starlight sheen & ethereal mist',
+    badge: 'COSMIC',
+    radiusCard: 24,
+    radiusButton: 20,
+    radiusPill: 999,
+    borderWidth: 1.15,
+    supportsGlassBlur: true,
+    supportsCyberGlow: false,
+    supportsNeumorphicSoft: false,
+    supportsRetroVinyl: false,
+    supportsGradientFill: false,
+    supportsLiquidFlow: false,
+    supportsDreamyAura: true,
+    pressScale: 0.96,
+    pressTranslateX: 0,
+    pressTranslateY: 0,
+    defaultNavStyle: 'floating-pill',
+    previewAccentColors: ['#C084FC', '#F472B6', '#60A5FA'],
+  },
+  'modern-ios': {
+    id: 'modern-ios',
+    name: 'Modern iOS',
+    tagline: 'Frosted Cupertino glass, specular edges & fluid rhythm',
+    badge: 'GLASS',
+    radiusCard: 20,
+    radiusButton: 14,
+    radiusPill: 999,
+    borderWidth: 1,
+    supportsGlassBlur: true,
+    supportsCyberGlow: false,
+    supportsNeumorphicSoft: false,
+    supportsRetroVinyl: false,
+    supportsGradientFill: false,
+    supportsLiquidFlow: false,
+    supportsDreamyAura: false,
+    pressScale: 0.965,
+    pressTranslateX: 0,
+    pressTranslateY: 0,
+    defaultNavStyle: 'floating-pill',
+    previewAccentColors: ['#38BDF8', '#A855F7', '#F8FAFC'],
   },
 };
 
-export const UI_STYLE_LIST: UIStyleDescriptor[] = Object.values(UI_STYLES);
+export const UI_STYLE_LIST: UIStyleDescriptor[] = [
+  UI_STYLES['modern-ios'],
+  UI_STYLES.minimalism,
+  UI_STYLES.cyberpunk,
+  UI_STYLES.neumorphism,
+  UI_STYLES['retro-vintage'],
+  UI_STYLES['gradient-ui'],
+  UI_STYLES['liquid-ui'],
+  UI_STYLES['dreamy-fantasy'],
+];
 
-export interface SurfaceStyleBundle {
+export interface SurfaceTokenResult {
   container: ViewStyle;
-  pressedOverride?: ViewStyle;
   webExtra?: Record<string, string>;
-  pressedWebExtra?: Record<string, string>;
 }
 
 /**
- * Generates unmistakable structural surface tokens for any of the 8 UI Design Systems.
- * Supports both native React Native shadow props and rich GPU CSS properties on Web.
+ * Generates real cross-platform visual styling tokens for ALL 8 Design Styles,
+ * respecting user Effects settings (`cornerRadiusScale`, `blurIntensity`, `shadowIntensity`, `transparencyLevel`)
+ * and guaranteeing ZERO muddy Android elevation artifacts on translucent rgba() surfaces!
  */
 export function getSurfaceTokens(
   styleId: UIStyleId,
   palette: ThemePalette,
   options?: {
-    variant?: 'card' | 'button' | 'pill' | 'active';
+    variant?: 'card' | 'button' | 'pill' | 'active' | 'nav';
     elevated?: boolean;
     allowHeavyBlur?: boolean;
+    effects?: ThemeEffectsSettings;
   }
-): SurfaceStyleBundle {
-  const desc = UI_STYLES[styleId];
+): SurfaceTokenResult {
+  const desc = UI_STYLES[styleId] ?? UI_STYLES['modern-ios'];
   const variant = options?.variant ?? 'card';
+  const elevated = options?.elevated ?? false;
   const allowBlur = options?.allowHeavyBlur ?? true;
+  const fx = options?.effects;
 
-  const radius =
+  const radiusScale = fx?.cornerRadiusScale ?? 1.0;
+  const blurPx = Math.round(((fx?.blurIntensity ?? 68) / 100) * 28);
+  const shadowMult = (fx?.shadowIntensity ?? 55) / 100;
+  const alphaFromTransparency = (baseOpaqueAlpha: number) => {
+    if (!fx) return baseOpaqueAlpha;
+    // transparencyLevel 0 = nearly solid (0.96), 100 = airy translucent (0.48)
+    const t = Math.max(0, Math.min(1, fx.transparencyLevel / 100));
+    return Number((0.96 - t * (0.96 - Math.max(0.46, baseOpaqueAlpha - 0.16))).toFixed(2));
+  };
+
+  const baseRadius =
     variant === 'pill'
-      ? desc.borderRadiusPill
+      ? desc.radiusPill
       : variant === 'button'
-        ? desc.borderRadiusButton
-        : desc.borderRadiusCard;
+        ? desc.radiusButton
+        : desc.radiusCard;
+  const radius = baseRadius >= 900 ? 999 : Math.max(4, Math.round(baseRadius * radiusScale));
 
   const isActive = variant === 'active';
-  const dark = palette.isDark;
+  const sRgb = hexToRgb(elevated ? palette.surfaceElevated : palette.surface);
+  const pRgb = hexToRgb(palette.primary);
+  const bgRgb = hexToRgb(palette.background);
+
+  // Active interactive fill across all 8 styles
+  if (isActive) {
+    return {
+      container: {
+        backgroundColor: palette.primary,
+        borderColor: styleId === 'cyberpunk' ? palette.accent : palette.primary,
+        borderWidth: desc.borderWidth,
+        borderRadius: radius,
+        shadowColor: palette.primary,
+        shadowOpacity: 0.42 * shadowMult,
+        shadowRadius: 14 * shadowMult,
+        shadowOffset: { width: 0, height: 5 },
+      },
+      webExtra:
+        styleId === 'gradient-ui' || styleId === 'liquid-ui' || styleId === 'dreamy-fantasy'
+          ? {
+              backgroundImage: `linear-gradient(135deg, ${palette.gradientStart}, ${palette.gradientEnd})`,
+              boxShadow: `0 8px 24px ${palette.glow}`,
+            }
+          : styleId === 'cyberpunk'
+            ? {
+                boxShadow: `0 0 18px ${palette.glow}, inset 0 0 8px rgba(255,255,255,0.22)`,
+              }
+            : {
+                boxShadow: `0 6px 18px ${palette.glow}`,
+              },
+    };
+  }
 
   switch (styleId) {
-    case 'glassmorphism': {
-      const bg = isActive
-        ? palette.primary
-        : dark
-          ? 'rgba(15, 23, 42, 0.80)'
-          : 'rgba(255, 255, 255, 0.86)';
+    case 'minimalism': {
       return {
         container: {
-          backgroundColor: bg,
-          borderRadius: radius,
+          backgroundColor: variant === 'nav' ? palette.navigationBackground : elevated ? palette.surfaceElevated : palette.surface,
+          borderColor: palette.divider,
           borderWidth: 1,
-          borderColor: isActive ? palette.primary : palette.border,
-          // CRITICAL FOR ANDROID: NEVER set `elevation` on translucent rgba() surfaces (causes dark inner rectangle box).
+          borderRadius: radius,
         },
         webExtra: {
-          backdropFilter: allowBlur ? 'blur(22px) saturate(165%)' : 'none',
-          WebkitBackdropFilter: allowBlur ? 'blur(22px) saturate(165%)' : 'none',
-          boxShadow: isActive
-            ? `0 8px 28px ${palette.glow}, inset 0 1px 0 rgba(255,255,255,0.4)`
-            : `0 10px 30px rgba(0,0,0,${dark ? 0.35 : 0.1}), inset 0 1px 0 rgba(255,255,255,${dark ? 0.16 : 0.7})`,
+          boxShadow: shadowMult > 0.15 ? `0 2px 10px ${palette.shadow}` : 'none',
         },
       };
     }
 
-    case 'claymorphism': {
-      const bg = isActive ? palette.primary : options?.elevated ? palette.surfaceElevated : palette.surface;
-      const innerHi = dark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.92)';
-      const innerLo = dark ? 'rgba(0,0,0,0.45)' : 'rgba(15,23,42,0.16)';
-      const outer = dark ? 'rgba(0,0,0,0.52)' : 'rgba(30,41,59,0.20)';
+    case 'cyberpunk': {
+      const alpha = alphaFromTransparency(palette.isDark ? 0.84 : 0.90);
       return {
         container: {
-          backgroundColor: bg,
+          backgroundColor: `rgba(${sRgb.r}, ${sRgb.g}, ${sRgb.b}, ${alpha})`,
+          borderColor: elevated ? palette.primary : `rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, 0.56)`,
+          borderWidth: elevated ? 2 : 1.5,
           borderRadius: radius,
-          borderWidth: 1.5,
-          borderColor: isActive ? 'rgba(255,255,255,0.38)' : innerHi,
-          shadowColor: '#000000',
-          shadowOpacity: dark ? 0.45 : 0.22,
-          shadowRadius: 20,
-          shadowOffset: { width: 0, height: 12 },
-          elevation: 10,
         },
         webExtra: {
-          boxShadow: `10px 14px 26px ${outer}, inset -6px -8px 14px ${innerLo}, inset 6px 8px 14px ${innerHi}`,
-        },
-        pressedWebExtra: {
-          boxShadow: `3px 4px 10px ${outer}, inset 6px 8px 14px ${innerLo}, inset -4px -4px 10px ${innerHi}`,
+          backdropFilter: allowBlur ? `blur(${Math.max(8, Math.round(blurPx * 0.65))}px)` : 'none',
+          boxShadow: `0 0 ${Math.round(18 * shadowMult)}px rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, 0.28), inset 0 1px 0 rgba(255,255,255,0.14)`,
         },
       };
     }
 
     case 'neumorphism': {
-      const bg = isActive ? palette.primary : palette.backgroundSecondary;
-      const lightEdge = dark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.95)';
-      const darkEdge = dark ? 'rgba(0,0,0,0.72)' : 'rgba(148,163,184,0.45)';
+      const neuBg = palette.isDark
+        ? mixHex(palette.background, '#FFFFFF', elevated ? 0.08 : 0.05)
+        : mixHex(palette.background, '#FFFFFF', elevated ? 0.55 : 0.35);
+      const lightRim = palette.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.92)';
+      const darkDrop = palette.isDark ? 'rgba(0,0,0,0.68)' : 'rgba(148,163,184,0.38)';
       return {
         container: {
-          backgroundColor: bg,
-          borderRadius: radius,
+          backgroundColor: neuBg,
+          borderColor: lightRim,
           borderWidth: 1,
-          borderColor: isActive ? palette.primary : dark ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.7)',
+          borderRadius: radius,
+          elevation: elevated ? 4 : 2,
+          shadowColor: palette.isDark ? '#000000' : '#94A3B8',
+          shadowOpacity: (palette.isDark ? 0.55 : 0.38) * shadowMult,
+          shadowRadius: 14 * shadowMult,
+          shadowOffset: { width: 5, height: 6 },
+        },
+        webExtra: {
+          boxShadow: `${Math.round(7 * shadowMult)}px ${Math.round(7 * shadowMult)}px ${Math.round(18 * shadowMult)}px ${darkDrop}, -${Math.round(5 * shadowMult)}px -${Math.round(5 * shadowMult)}px ${Math.round(14 * shadowMult)}px ${lightRim}`,
+        },
+      };
+    }
+
+    case 'retro-vintage': {
+      const vintageSurf = palette.isDark
+        ? mixHex(palette.surface, '#2B2114', 0.34)
+        : mixHex('#FAF4E8', palette.surface, 0.45);
+      const vintageBorder = palette.isDark
+        ? mixHex(palette.primary, '#D4A373', 0.45)
+        : mixHex('#8C6A43', palette.primary, 0.30);
+      return {
+        container: {
+          backgroundColor: vintageSurf,
+          borderColor: vintageBorder,
+          borderWidth: variant === 'pill' ? 1.5 : 2,
+          borderRadius: radius,
+          elevation: elevated ? 3 : 1,
           shadowColor: '#000000',
-          shadowOpacity: dark ? 0.55 : 0.2,
-          shadowRadius: 14,
-          shadowOffset: { width: 6, height: 6 },
-          elevation: 8,
+          shadowOpacity: 0.32 * shadowMult,
+          shadowRadius: 6,
+          shadowOffset: { width: 2, height: 4 },
         },
         webExtra: {
-          boxShadow: isActive
-            ? `inset 4px 4px 10px rgba(0,0,0,0.35), inset -4px -4px 10px rgba(255,255,255,0.22), 0 0 18px ${palette.glow}`
-            : `7px 7px 16px ${darkEdge}, -6px -6px 14px ${lightEdge}`,
-        },
-        pressedWebExtra: {
-          boxShadow: `inset 5px 5px 12px ${darkEdge}, inset -5px -5px 12px ${lightEdge}`,
+          boxShadow: `3px 4px 0px ${palette.isDark ? 'rgba(0,0,0,0.55)' : 'rgba(92,64,34,0.22)'}, inset 0 1px 0 rgba(255,244,214,0.18)`,
         },
       };
     }
 
-    case 'skeuomorphism': {
-      const bg = isActive ? palette.primary : palette.surfaceElevated;
+    case 'gradient-ui': {
+      const alpha = alphaFromTransparency(palette.isDark ? 0.78 : 0.88);
       return {
         container: {
-          backgroundColor: bg,
+          backgroundColor: `rgba(${sRgb.r}, ${sRgb.g}, ${sRgb.b}, ${alpha})`,
+          borderColor: `rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, 0.42)`,
+          borderWidth: 1.25,
           borderRadius: radius,
-          borderWidth: 1.5,
-          borderTopColor: dark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.95)',
-          borderLeftColor: dark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.8)',
-          borderRightColor: dark ? 'rgba(0,0,0,0.55)' : 'rgba(15,23,42,0.22)',
-          borderBottomColor: dark ? 'rgba(0,0,0,0.75)' : 'rgba(15,23,42,0.32)',
-          shadowColor: '#000',
-          shadowOpacity: 0.4,
-          shadowRadius: 10,
-          shadowOffset: { width: 0, height: 6 },
-          elevation: 8,
         },
         webExtra: {
-          backgroundImage: isActive
-            ? `linear-gradient(180deg, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0.02) 48%, rgba(0,0,0,0.18) 100%)`
-            : `linear-gradient(180deg, rgba(255,255,255,${dark ? 0.14 : 0.85}) 0%, rgba(255,255,255,0) 45%, rgba(0,0,0,${dark ? 0.28 : 0.08}) 100%)`,
-          boxShadow: `0 6px 14px rgba(0,0,0,${dark ? 0.55 : 0.18}), inset 0 1px 1px rgba(255,255,255,0.35), inset 0 -2px 4px rgba(0,0,0,0.3)`,
-        },
-        pressedWebExtra: {
-          boxShadow: `0 2px 4px rgba(0,0,0,0.45), inset 0 3px 8px rgba(0,0,0,0.45)`,
+          backgroundImage: palette.isDark
+            ? `linear-gradient(135deg, rgba(${sRgb.r},${sRgb.g},${sRgb.b},${alpha}), rgba(${pRgb.r},${pRgb.g},${pRgb.b},0.22))`
+            : `linear-gradient(135deg, rgba(255,255,255,0.92), rgba(${pRgb.r},${pRgb.g},${pRgb.b},0.12))`,
+          backdropFilter: allowBlur ? `blur(${Math.max(10, blurPx)}px)` : 'none',
+          boxShadow: `0 10px 28px ${palette.shadow}`,
         },
       };
     }
 
-    case 'skeuomorphic-hardware': {
-      const rackBase = dark ? '#1C1F26' : '#D4D8E0';
-      const bg = isActive ? palette.primary : rackBase;
+    case 'liquid-ui': {
+      const alpha = alphaFromTransparency(palette.isDark ? 0.68 : 0.82);
       return {
         container: {
-          backgroundColor: bg,
+          backgroundColor: `rgba(${sRgb.r}, ${sRgb.g}, ${sRgb.b}, ${alpha})`,
+          borderColor: palette.isDark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.90)',
+          borderWidth: 1.35,
           borderRadius: radius,
-          borderWidth: 2,
-          borderTopColor: dark ? '#475569' : '#FFFFFF',
-          borderLeftColor: dark ? '#334155' : '#E2E8F0',
-          borderRightColor: dark ? '#090B0E' : '#94A3B8',
-          borderBottomColor: dark ? '#050608' : '#64748B',
-          shadowColor: '#000',
-          shadowOpacity: 0.6,
-          shadowRadius: 8,
-          shadowOffset: { width: 0, height: 5 },
-          elevation: 9,
         },
         webExtra: {
-          backgroundImage: isActive
-            ? `linear-gradient(180deg, rgba(255,255,255,0.25) 0%, rgba(0,0,0,0.22) 100%)`
-            : `repeating-linear-gradient(90deg, rgba(255,255,255,${dark ? 0.03 : 0.2}) 0px, rgba(255,255,255,${dark ? 0.03 : 0.2}) 2px, transparent 2px, transparent 5px), linear-gradient(180deg, rgba(255,255,255,${dark ? 0.09 : 0.45}) 0%, rgba(0,0,0,${dark ? 0.28 : 0.12}) 100%)`,
-          boxShadow: `0 5px 12px rgba(0,0,0,0.58), inset 0 1px 0 rgba(255,255,255,0.22), inset 0 -2px 3px rgba(0,0,0,0.6)`,
-        },
-        pressedWebExtra: {
-          boxShadow: `0 1px 2px rgba(0,0,0,0.6), inset 0 3px 8px rgba(0,0,0,0.7)`,
+          backdropFilter: allowBlur ? `blur(${Math.max(14, blurPx + 4)}px) saturate(185%)` : 'none',
+          boxShadow: `0 12px 30px ${palette.shadow}, inset 0 1.5px 1px rgba(255,255,255,0.34), inset 0 -2px 6px rgba(${pRgb.r},${pRgb.g},${pRgb.b},0.16)`,
         },
       };
     }
 
-    case 'neo-brutalism': {
-      const ink = dark ? '#FFFFFF' : '#09090B';
-      const shadowCol = isActive ? ink : palette.primary;
-      const bg = isActive ? palette.primary : palette.surface;
+    case 'dreamy-fantasy': {
+      const alpha = alphaFromTransparency(palette.isDark ? 0.70 : 0.84);
       return {
         container: {
-          backgroundColor: bg,
+          backgroundColor: `rgba(${sRgb.r}, ${sRgb.g}, ${sRgb.b}, ${alpha})`,
+          borderColor: `rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, ${palette.isDark ? 0.36 : 0.28})`,
+          borderWidth: 1.15,
           borderRadius: radius,
-          borderWidth: 3,
-          borderColor: ink,
-          shadowColor: shadowCol,
-          shadowOpacity: 1,
-          shadowRadius: 0,
-          shadowOffset: { width: 4, height: 4 },
-          elevation: 6,
         },
         webExtra: {
-          boxShadow: `4px 4px 0px ${shadowCol}`,
-        },
-        pressedWebExtra: {
-          boxShadow: `0px 0px 0px ${shadowCol}`,
+          backdropFilter: allowBlur ? `blur(${Math.max(12, blurPx)}px) saturate(160%)` : 'none',
+          boxShadow: `0 10px 32px rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, ${0.22 * shadowMult}), inset 0 1px 0 rgba(255,255,255,0.24)`,
         },
       };
     }
 
-    case 'plasma-glow': {
-      const bg = isActive ? palette.primary : dark ? 'rgba(14, 12, 34, 0.86)' : 'rgba(255,255,255,0.88)';
+    case 'modern-ios':
+    default: {
+      const alpha = alphaFromTransparency(palette.isDark ? 0.72 : 0.84);
+      const navAlpha = alphaFromTransparency(palette.isDark ? 0.84 : 0.90);
       return {
         container: {
-          backgroundColor: bg,
+          backgroundColor:
+            variant === 'nav'
+              ? `rgba(${bgRgb.r}, ${bgRgb.g}, ${bgRgb.b}, ${navAlpha})`
+              : `rgba(${sRgb.r}, ${sRgb.g}, ${sRgb.b}, ${alpha})`,
+          borderColor: palette.isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.08)',
+          borderWidth: 1,
           borderRadius: radius,
-          borderWidth: 1.5,
-          borderColor: isActive ? palette.accent : palette.primary,
         },
         webExtra: {
-          backdropFilter: allowBlur ? 'blur(18px)' : 'none',
-          WebkitBackdropFilter: allowBlur ? 'blur(18px)' : 'none',
-          boxShadow: isActive
-            ? `0 0 26px ${palette.primary}, 0 0 46px ${palette.secondary}, inset 0 0 14px rgba(255,255,255,0.45)`
-            : `0 0 18px ${palette.glow}, inset 0 0 14px rgba(255,255,255,0.08)`,
-        },
-      };
-    }
-
-    case 'hand-drawn-sketch': {
-      const ink = dark ? '#F8FAFC' : '#1E293B';
-      const bg = isActive ? palette.primary : dark ? '#1B1D26' : '#FFFDF7';
-      return {
-        container: {
-          backgroundColor: bg,
-          borderRadius: radius,
-          borderWidth: 2,
-          borderStyle: 'dashed',
-          borderColor: isActive ? ink : palette.textMuted,
-          shadowColor: ink,
-          shadowOpacity: 0.35,
-          shadowRadius: 0,
-          shadowOffset: { width: 3, height: 3 },
-          elevation: 4,
-        },
-        webExtra: {
-          borderRadius: '18px 10px 20px 12px / 12px 18px 10px 20px',
-          boxShadow: `3px 3px 0px ${dark ? 'rgba(248,250,252,0.32)' : 'rgba(30,41,59,0.28)'}`,
-          backgroundImage: `radial-gradient(${dark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.035)'} 1px, transparent 0)`,
-          backgroundSize: '12px 12px',
+          backdropFilter: allowBlur ? `blur(${Math.max(14, blurPx)}px) saturate(180%)` : 'none',
+          WebkitBackdropFilter: allowBlur ? `blur(${Math.max(14, blurPx)}px) saturate(180%)` : 'none',
+          boxShadow: `0 8px 26px ${palette.shadow}, inset 0 1px 0 rgba(255,255,255,${palette.isDark ? 0.12 : 0.75})`,
         },
       };
     }
   }
 }
 
-export function applyWebStyle(
-  base: ViewStyle,
-  webExtra?: Record<string, string>
-): ViewStyle {
-  if (typeof document === 'undefined' || !webExtra) return base;
-  return {
-    ...base,
-    ...(webExtra as unknown as ViewStyle),
-  };
+export function applyWebStyle(base: ViewStyle, webExtra?: Record<string, string>): ViewStyle {
+  if (IS_WEB_RUNTIME && webExtra) {
+    return { ...base, ...(webExtra as unknown as ViewStyle) };
+  }
+  return base;
 }

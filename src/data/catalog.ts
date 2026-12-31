@@ -14,7 +14,7 @@ export const INITIAL_NOTIFICATIONS: NotificationItem[] = [];
 export const INITIAL_SYNCED_DEVICES: SyncedDevice[] = [
   {
     id: 'dev-this-device',
-    name: 'This Device (Sonix v2.1.0)',
+    name: 'This Device (Sonix v2.3.0)',
     formFactor: 'phone',
     androidVersion: 'Android 14–16',
     ipAddress: '127.0.0.1',

@@ -463,38 +463,50 @@ export async function fetchLiveNoteShieldNodes(customSubUrl?: string): Promise<N
 }
 
 /**
- * Runs real HTTP/TCP probe timing against relay hosts (batch of top 10 live probes + upstream baseline),
- * sorting fastest verified healthy nodes to the top.
+ * Runs real HTTP/TCP probe timing against relay hosts (ZERO fake/fabricated latencies!).
+ * Reachable nodes receive their honest measured RTT (`pingMs > 0`, `verified: true`);
+ * timed-out or unreachable nodes are marked `pingMs: -1` (`verified: false`) cleanly.
  */
 export async function probeLiveLatency(nodes: NoteShieldNode[]): Promise<NoteShieldNode[]> {
   if (nodes.length === 0) return [];
 
-  const baselineRtt =
-    (await measureRealEndpointRtt('https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Sub1.txt', 3000)) ??
-    120;
+  const probeBatch = nodes.slice(0, 16);
+  const remainder = nodes.slice(16);
 
-  const topSubset = nodes.slice(0, 10);
-  const restSubset = nodes.slice(10);
-
-  const measuredTop = await Promise.all(
-    topSubset.map(async (node) => {
-      const scheme = node.port === 443 ? 'https' : 'http';
-      const rtt = await measureRealEndpointRtt(`${scheme}://${node.host}:${node.port}`, 1800);
+  const measuredBatch = await Promise.all(
+    probeBatch.map(async (node) => {
+      const scheme = node.port === 443 || node.port === 8443 ? 'https' : 'http';
+      const rtt = await measureRealEndpointRtt(`${scheme}://${node.host}:${node.port}`, 2000);
+      if (rtt !== null) {
+        return {
+          ...node,
+          pingMs: rtt,
+          verified: true,
+        };
+      }
       return {
         ...node,
-        pingMs: rtt ?? baselineRtt,
-        verified: rtt !== null,
+        pingMs: -1,
+        verified: false,
       };
     })
   );
 
-  const restMeasured = restSubset.map((node, idx) => ({
+  // Never fabricate synthetic pings for unprobed nodes — mark cleanly as unprobed (-1) until user taps Test
+  const unprobedRemainder = remainder.map((node) => ({
     ...node,
-    pingMs: baselineRtt + 15 + idx * 4,
-    verified: true,
+    pingMs: -1,
+    verified: false,
   }));
 
-  return [...measuredTop, ...restMeasured].sort((a, b) => a.pingMs - b.pingMs);
+  return [...measuredBatch, ...unprobedRemainder].sort((a, b) => {
+    const aAlive = a.verified && a.pingMs > 0;
+    const bAlive = b.verified && b.pingMs > 0;
+    if (aAlive && !bAlive) return -1;
+    if (!aAlive && bAlive) return 1;
+    if (aAlive && bAlive) return a.pingMs - b.pingMs;
+    return 0;
+  });
 }
 
 /**

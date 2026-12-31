@@ -1,6 +1,7 @@
 import { usePathname, useRouter } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Platform,
   ScrollView,
@@ -36,7 +37,7 @@ import { AmbientBackground } from '../ui/AmbientBackground';
 import { AnimatedPressable } from '../ui/AnimatedPressable';
 import { HeartBeatButton, TrackCoverArt } from '../ui/SonixPrimitives';
 
-export const SAFE_SCROLL_PADDING_BOTTOM = 175;
+export const SAFE_SCROLL_PADDING_BOTTOM = 196;
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -51,6 +52,7 @@ export function AppShell({ children }: AppShellProps) {
   const {
     currentTrack,
     isPlaying,
+    isBuffering,
     positionSec,
     togglePlayPause,
     nextTrack,
@@ -68,7 +70,7 @@ export function AppShell({ children }: AppShellProps) {
     setFloatingLyricsOpen,
   } = useSonixStore();
 
-  const { palette, uiStyle, t, isRTL, formFactor, morphTransitionCss } = useSonixTheme();
+  const { palette, uiStyle, effects, t, isRTL, formFactor, morphTransitionCss } = useSonixTheme();
   const [notifOpen, setNotifOpen] = useState(false);
   const [shieldToast, setShieldToast] = useState<string | null>(null);
   const [eqBars, setEqBars] = useState<number[]>([0.4, 0.7, 0.5, 0.85, 0.35]);
@@ -137,9 +139,10 @@ export function AppShell({ children }: AppShellProps) {
   };
 
   const navTokens = getSurfaceTokens(uiStyle, palette, {
-    variant: 'card',
+    variant: 'nav',
     elevated: false,
     allowHeavyBlur: formFactor.allowRealtimeBlur,
+    effects,
   });
 
   const activeLyricLine = (() => {
@@ -202,13 +205,13 @@ export function AppShell({ children }: AppShellProps) {
   const shieldColor = noteShieldConnected ? palette.success : palette.danger;
   const pingLabel =
     noteShieldConnected && activeNode
-      ? activeNode.pingMs > 0
+      ? activeNode.verified && activeNode.pingMs > 0
         ? `${activeNode.pingMs}ms`
-        : 'ON'
+        : 'LIVE'
       : 'OFF';
 
-  const obsidianSurface = palette.isDark ? 'rgba(11, 17, 32, 0.96)' : 'rgba(248, 250, 252, 0.97)';
-  const headerSurface = palette.isDark ? 'rgba(11, 17, 32, 0.94)' : 'rgba(248, 250, 252, 0.95)';
+  const obsidianSurface = palette.playerBackground;
+  const headerSurface = palette.navigationBackground;
 
   const appViewportContent = (
     <View style={[styles.viewportRoot, { backgroundColor: palette.background }]}>
@@ -231,7 +234,7 @@ export function AppShell({ children }: AppShellProps) {
               <View>
                 <Text style={[styles.brandName, { color: palette.text }]}>SONIX</Text>
                 <Text style={{ fontSize: 10, fontWeight: '700', color: palette.primary }}>
-                  REAL AUDIO • v2.1
+                  REAL AUDIO • v2.3
                 </Text>
               </View>
             </View>
@@ -601,7 +604,11 @@ export function AppShell({ children }: AppShellProps) {
                       stopPropagation
                       style={[styles.miniPlayBtn, { backgroundColor: palette.primary }]}
                     >
-                      <PlayPauseIcon playing={isPlaying} size={17} color={palette.textOnPrimary} />
+                      {isBuffering ? (
+                        <ActivityIndicator size="small" color={palette.textOnPrimary} />
+                      ) : (
+                        <PlayPauseIcon playing={isPlaying} size={17} color={palette.textOnPrimary} />
+                      )}
                     </AnimatedPressable>
                     <AnimatedPressable onPress={nextTrack} haptic stopPropagation style={{ padding: 6 }}>
                       <SkipIcon direction="next" size={17} color={palette.text} />
@@ -618,7 +625,7 @@ export function AppShell({ children }: AppShellProps) {
               style={[
                 styles.bottomNavOuter,
                 {
-                  paddingBottom: Math.max(8, insets.bottom),
+                  paddingBottom: Math.max(12, insets.bottom + 4),
                   backgroundColor: palette.background,
                 },
               ]}
