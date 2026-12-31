@@ -1,11 +1,12 @@
 import { Directory, DownloadTask, File, Paths } from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library/legacy';
-import { Platform } from 'react-native';
+import * as Notifications from 'expo-notifications';
+import { PermissionsAndroid, Platform } from 'react-native';
 import { sonixDb } from '../db/sonixDatabase';
 import { resolveFullTrackStream } from '../features/aggregator/fullStreamResolver';
 import type { Track } from '../types';
 
-const AUDIO_EXTENSIONS = /\.(mp3|flac|m4a|wav|ogg|opus|aac)$/i;
+const AUDIO_EXTENSIONS = /\.(mp3|flac|m4a|wav|ogg|opus|aac|oga)$/i;
 const TELEGRAM_PATH_REGEX = /telegram|challegram|nekogram|plusmessenger|tg_audio/i;
 
 function parseArtistAndTitle(filename: string): { artistName: string; title: string } {
@@ -24,11 +25,82 @@ function parseArtistAndTitle(filename: string): { artistName: string; title: str
 }
 
 /**
+ * Explicitly requests Android runtime audio storage (`READ_MEDIA_AUDIO` on API 33+, `READ_EXTERNAL_STORAGE` on API <=32)
+ * AND `POST_NOTIFICATIONS` (for Android Media Notification Shade, Lock Screen & Samsung Now Bar) on first launch!
+ */
+export async function requestAllSonixStartupPermissions(): Promise<{
+  audioGranted: boolean;
+  notificationsGranted: boolean;
+}> {
+  if (Platform.OS === 'web') {
+    return { audioGranted: false, notificationsGranted: false };
+  }
+
+  let notificationsGranted = false;
+  let audioGranted = false;
+
+  // 1. Notifications runtime permission (required on Android 13–16 for Media Notification / Now Bar)
+  try {
+    const notifPerm = await Notifications.requestPermissionsAsync();
+    notificationsGranted = Boolean(notifPerm.granted);
+  } catch {
+    if (Platform.OS === 'android' && Number(Platform.Version) >= 33) {
+      try {
+        const res = await PermissionsAndroid.request(
+          'android.permission.POST_NOTIFICATIONS' as never
+        );
+        notificationsGranted = res === PermissionsAndroid.RESULTS.GRANTED;
+      } catch {
+        notificationsGranted = false;
+      }
+    }
+  }
+
+  // 2. Audio storage runtime permission (`READ_MEDIA_AUDIO` on Android 13+, `READ_EXTERNAL_STORAGE` on <=12)
+  try {
+    if (Platform.OS === 'android') {
+      const permConst =
+        Number(Platform.Version) >= 33
+          ? PermissionsAndroid.PERMISSIONS.READ_MEDIA_AUDIO
+          : PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE;
+      if (permConst) {
+        const status = await PermissionsAndroid.request(permConst, {
+          title: 'Sonix Music & Audio Access',
+          message:
+            'Allow Sonix to automatically scan your phone music, browser downloads, and Telegram audio folders.',
+          buttonPositive: 'Allow',
+          buttonNegative: 'Later',
+        });
+        audioGranted = status === PermissionsAndroid.RESULTS.GRANTED;
+      }
+    }
+    if (!audioGranted) {
+      const mlPerm = await MediaLibrary.requestPermissionsAsync(false, ['audio']);
+      audioGranted = Boolean(mlPerm.granted);
+    }
+  } catch {
+    audioGranted = false;
+  }
+
+  return { audioGranted, notificationsGranted };
+}
+
+/**
  * Checks whether Android/iOS audio storage permission is already granted without prompting.
  */
 export async function checkAudioStoragePermission(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
   try {
+    if (Platform.OS === 'android') {
+      const permConst =
+        Number(Platform.Version) >= 33
+          ? PermissionsAndroid.PERMISSIONS.READ_MEDIA_AUDIO
+          : PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE;
+      if (permConst) {
+        const has = await PermissionsAndroid.check(permConst);
+        if (has) return true;
+      }
+    }
     const perm = await MediaLibrary.getPermissionsAsync(false, ['audio']);
     return Boolean(perm.granted);
   } catch {
@@ -37,11 +109,11 @@ export async function checkAudioStoragePermission(): Promise<boolean> {
 }
 
 /**
- * Scans ALL real device audio files on Android/iOS (`first: 1000`) using `expo-media-library`:
- * Automatically detects `Download/`, `Music/`, `Download/Telegram/`, `Music/Telegram/`,
- * tagging Telegram folder tracks as `platform: 'telegram'` and all others as `platform: 'local'`.
+ * Scans ALL real device audio files on Android/iOS (up to 2,000 tracks via `MediaLibrary.getAssetsAsync`):
+ * Automatically populates `Offline Device` (all browser downloads, `Music/`, `Download/`) AND auto-tags
+ * any path containing `Telegram` into `platform: 'telegram'`!
  */
-export async function scanDeviceLocalAudio(): Promise<{
+export async function scanDeviceLocalAudio(skipPrompt = false): Promise<{
   tracks: Track[];
   telegramCount: number;
   localCount: number;
@@ -59,14 +131,18 @@ export async function scanDeviceLocalAudio(): Promise<{
   }
 
   try {
-    const perm = await MediaLibrary.requestPermissionsAsync(false, ['audio']);
-    if (!perm.granted) {
+    let granted = await checkAudioStoragePermission();
+    if (!granted && !skipPrompt) {
+      const req = await requestAllSonixStartupPermissions();
+      granted = req.audioGranted;
+    }
+    if (!granted) {
       return {
         tracks: [],
         telegramCount: 0,
         localCount: 0,
         permissionGranted: false,
-        message: 'Audio storage permission denied. Allow Music & Audio permission in Android Settings.',
+        message: 'Audio permission not granted yet. Tap "Grant Audio Permission" to scan phone & Telegram songs.',
       };
     }
 
@@ -74,13 +150,13 @@ export async function scanDeviceLocalAudio(): Promise<{
     let after: string | undefined;
     let hasNext = true;
 
-    // Paginate cleanly up to 1000 real device audio files
-    while (hasNext && collected.length < 1000) {
+    // Paginate cleanly up to 2,000 real device audio files sorted newest-first
+    while (hasNext && collected.length < 2000) {
       const page = await MediaLibrary.getAssetsAsync({
         mediaType: 'audio',
-        first: 250,
+        first: 500,
         after,
-        sortBy: [['creationTime', false]],
+        sortBy: [MediaLibrary.SortBy.creationTime],
       });
       collected.push(...page.assets);
       hasNext = Boolean(page.hasNextPage && page.endCursor);
@@ -93,7 +169,12 @@ export async function scanDeviceLocalAudio(): Promise<{
     const tracks: Track[] = collected
       .filter((a) => Boolean(a.uri) && (AUDIO_EXTENSIONS.test(a.filename) || a.duration > 5))
       .map((a) => {
-        const uriDecoded = decodeURIComponent(a.uri || '');
+        let uriDecoded = a.uri || '';
+        try {
+          uriDecoded = decodeURIComponent(uriDecoded);
+        } catch {
+          // keep raw uri
+        }
         const isTelegram =
           TELEGRAM_PATH_REGEX.test(uriDecoded) || TELEGRAM_PATH_REGEX.test(a.filename);
         if (isTelegram) telegramCount += 1;
@@ -108,14 +189,12 @@ export async function scanDeviceLocalAudio(): Promise<{
           title: parsed.title,
           artistId: isTelegram ? 'art-telegram-music' : 'art-local-device',
           artistName,
-          album: isTelegram ? 'Telegram Music' : 'Local Audio',
+          album: isTelegram ? 'Telegram Music' : 'Offline Device',
           durationSec: Math.max(10, Math.round(a.duration || 180)),
           bpm: 120,
           genre: isTelegram ? 'Telegram Audio' : 'Local File',
           platform: isTelegram ? 'telegram' : 'local',
-          coverColors: isTelegram
-            ? ['#0284C7', '#229ED9', '#38BDF8']
-            : ['#0284C7', '#0EA5E9', '#38BDF8'],
+          coverColors: ['#1E293B', '#38BDF8', '#818CF8'],
           audioUrl: a.uri,
           localFileUri: a.uri,
           offlineDownloaded: true,
@@ -135,8 +214,8 @@ export async function scanDeviceLocalAudio(): Promise<{
       permissionGranted: true,
       message:
         tracks.length > 0
-          ? `Found ${tracks.length} real audio files (${telegramCount} Telegram + ${localCount} Local Storage).`
-          : 'Permission granted — no MP3/FLAC/M4A files found yet. Use "Scan Telegram Folder" for Android/data.',
+          ? `Indexed ${tracks.length} real device tracks (${telegramCount} Telegram + ${localCount} Offline Device).`
+          : 'Permission granted — no public MP3/FLAC/M4A files found yet. Use "Grant Telegram Private Folder" for Android/data.',
     };
   } catch (err) {
     return {

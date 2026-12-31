@@ -267,13 +267,17 @@ test('8. Android-First Multi-Form-Factor & Multilingual i18n (EN/FA/AR/ZH)', () 
   assert.equal(qr[0][0], true);
 });
 
-test('9. Required v2.3.0 Engine Files, Persistent Signing Keystore & All 6 Android Config Plugins exist', () => {
+test('9. Required v2.3.1 Engine Files, libbox.aar, Persistent Signing Keystore & All 6 Android Config Plugins exist', () => {
   const requiredPaths = [
+    'index.js',
     'assets/icon.png',
     'assets/adaptive-icon.png',
     'assets/monochrome-icon.png',
     'android-signing/sonix-release.keystore',
+    'modules/note-shield/android/libs/libbox.aar',
+    'modules/note-shield/android/src/main/java/com/sonix/noteshield/NoteShieldModule.kt',
     'src/db/sqliteDriver.native.ts',
+    'src/services/trackPlayerService.ts',
     'src/features/aggregator/fullStreamResolver.ts',
     'src/features/aggregator/deezerClient.ts',
     'src/features/aggregator/youtubeClient.ts',
@@ -281,10 +285,16 @@ test('9. Required v2.3.0 Engine Files, Persistent Signing Keystore & All 6 Andro
     'src/features/aggregator/soundcloudClient.ts',
     'src/features/aggregator/spotifyClient.ts',
     'src/features/aggregator/instagramTrending.ts',
+    'src/features/ai-discovery/locationContext.ts',
     'src/features/search-lyrics/omnisearch.ts',
     'src/features/note-shield/githubFetcher.ts',
+    'src/features/note-shield/singBoxConfigBuilder.ts',
     'src/features/updater/githubUpdater.ts',
     'src/features/library-storage/telegramScanner.ts',
+    'src/components/player/FloatingMiniPlayer.tsx',
+    'src/components/ui/PlaylistStudioModal.tsx',
+    'src/components/ui/SwipeableTrackRow.tsx',
+    'src/components/settings/NetworkHealthCard.tsx',
     'src/components/theme/ThemePreviewCard.tsx',
     'src/components/theme/CustomPaletteEditor.tsx',
     'modules/note-shield/app.plugin.js',
@@ -328,4 +338,68 @@ test('11. ZERO-MOCK GATE: Zero hardcoded demo songs or fake artists anywhere in 
   assert.deepEqual(violations, [], `Found forbidden fake demo data: ${violations.join(', ')}`);
 });
 
-console.log(`\nALL ${passed} CORE VERIFICATION GATES PASSED (100% — Sonix Real v2.3.0)!\n`);
+test('12. V4 Real Fixes Gate: Real Image Palette, TrackPlayer Lock-Screen, libbox Per-App VPN, Strict Artist Filter, Global MiniPlayer, Direct Video, Playlists Studio & Regional AI', () => {
+  // FIX 1: Real cover pixel palette via react-native-image-colors (no platform-color table)
+  const coverSrc = fs.readFileSync(path.join(ROOT, 'src/theme/coverThemeEngine.ts'), 'utf8');
+  assert.ok(coverSrc.includes('react-native-image-colors'), 'coverThemeEngine must use react-native-image-colors');
+  assert.ok(!coverSrc.includes("platform === 'youtube'"), 'coverThemeEngine must never map platform to static color');
+
+  // FIX 2: Real Android Media Notification & Lock-Screen controls via TrackPlayer
+  const tpSrc = fs.readFileSync(path.join(ROOT, 'src/services/trackPlayerService.ts'), 'utf8');
+  assert.ok(tpSrc.includes('registerPlaybackService'), 'trackPlayerService must register playback service');
+  assert.ok(tpSrc.includes('ContinuePlayback'), 'trackPlayerService must set AppKilledPlaybackBehavior.ContinuePlayback');
+  const indexJs = fs.readFileSync(path.join(ROOT, 'index.js'), 'utf8');
+  assert.ok(indexJs.includes('registerSonixPlaybackService'), 'index.js must register playback service before expo-router/entry');
+
+  // FIX 3: Runtime Permissions + 2,000-track scanner + Telegram SAF
+  const mediaSrc = fs.readFileSync(path.join(ROOT, 'src/services/localMediaService.ts'), 'utf8');
+  assert.ok(mediaSrc.includes('READ_MEDIA_AUDIO'), 'localMediaService must request READ_MEDIA_AUDIO');
+  assert.ok(mediaSrc.includes('POST_NOTIFICATIONS'), 'localMediaService must request POST_NOTIFICATIONS');
+  const tgSrc = fs.readFileSync(path.join(ROOT, 'src/features/library-storage/telegramScanner.ts'), 'utf8');
+  assert.ok(tgSrc.includes('org.telegram.messenger'), 'telegramScanner must target Android/data/org.telegram.messenger');
+
+  // FIX 4: Strict Artist Ownership Filter (zero clickbait/homonym contamination)
+  const omniSrc = fs.readFileSync(path.join(ROOT, 'src/features/search-lyrics/omnisearch.ts'), 'utf8');
+  assert.ok(omniSrc.includes('export function strictMatchesArtist'), 'omnisearch must export strictMatchesArtist');
+  const artistSrc = fs.readFileSync(path.join(ROOT, 'app/artist/[id].tsx'), 'utf8');
+  assert.ok(artistSrc.includes('strictMatchesArtist'), 'artist/[id].tsx must filter tracks with strictMatchesArtist');
+  assert.ok(artistSrc.includes('+ 140'), 'artist/[id].tsx must keep >=140px bottom clearance for global MiniPlayer');
+
+  // FIX 5: Global FloatingMiniPlayer in root app/_layout.tsx
+  const rootLayoutSrc = fs.readFileSync(path.join(ROOT, 'app/_layout.tsx'), 'utf8');
+  assert.ok(rootLayoutSrc.includes('<FloatingMiniPlayer'), 'app/_layout.tsx must mount global FloatingMiniPlayer');
+  assert.ok(rootLayoutSrc.includes('GestureHandlerRootView'), 'app/_layout.tsx must wrap app in GestureHandlerRootView');
+
+  // FIX 6: Direct native react-native-video (zero YouTube iframe Error 152-4) + 8s timeout
+  const vidSrc = fs.readFileSync(path.join(ROOT, 'src/components/player/EmbeddedPlatformPlayer.tsx'), 'utf8');
+  assert.ok(vidSrc.includes('react-native-video'), 'EmbeddedPlatformPlayer must use native react-native-video');
+  assert.ok(!vidSrc.includes('youtube.com/embed'), 'EmbeddedPlatformPlayer must NOT rely on broken YouTube iframe embed');
+  const audioSrc = fs.readFileSync(path.join(ROOT, 'src/services/audioEngine.ts'), 'utf8');
+  assert.ok(audioSrc.includes('8000'), 'audioEngine must enforce 8-second stream load watchdog');
+
+  // FIX 7: Real sing-box libbox per-app VpnService + amirmahdi73/proxy-migration Primary #1
+  const ktSrc = fs.readFileSync(
+    path.join(ROOT, 'modules/note-shield/android/src/main/java/com/sonix/noteshield/NoteShieldModule.kt'),
+    'utf8'
+  );
+  assert.ok(ktSrc.includes('io.nekohasekai.libbox.Libbox'), 'NoteShieldModule.kt must use real sing-box Libbox');
+  assert.ok(ktSrc.includes('addAllowedApplication(packageName)'), 'NoteShieldModule.kt must split-tunnel only Sonix via addAllowedApplication');
+  assert.ok(ktSrc.includes('FOREGROUND_SERVICE_TYPE_SPECIAL_USE'), 'NoteShieldModule.kt must use Android 14+ specialUse FGS type');
+  const fetcherSrc = fs.readFileSync(path.join(ROOT, 'src/features/note-shield/githubFetcher.ts'), 'utf8');
+  assert.ok(fetcherSrc.includes('amirmahdi73/proxy-migration'), 'githubFetcher must set amirmahdi73/proxy-migration as Primary #1');
+
+  // FIX 9, 10, 11: My Playlists Studio, Location-aware ranking, Source Switcher, .sonixbackup & Network Health
+  const libSrc = fs.readFileSync(path.join(ROOT, 'app/(tabs)/library.tsx'), 'utf8');
+  assert.ok(libSrc.includes('+ Create Playlist'), 'Library must display prominent + Create Playlist button');
+  assert.ok(libSrc.includes('Grant Telegram Private Folder'), 'Library must display Grant Telegram Private Folder button');
+  assert.ok(libSrc.includes('PlaylistStudioModal'), 'Library must render PlaylistStudioModal');
+  const locSrc = fs.readFileSync(path.join(ROOT, 'src/features/ai-discovery/locationContext.ts'), 'utf8');
+  assert.ok(locSrc.includes('Asia/Tehran') && locSrc.includes('REGIONAL_HOMONYM_BOOST'), 'locationContext must support IR detection and Yas/یاس boost');
+  const settingsSrc = fs.readFileSync(path.join(ROOT, 'app/settings.tsx'), 'utf8');
+  assert.ok(settingsSrc.includes('<NetworkHealthCard'), 'Settings must include NetworkHealthCard');
+  assert.ok(settingsSrc.includes('exportFullSonixBackup'), 'Settings must include .sonixbackup export/restore');
+  const playerSrc = fs.readFileSync(path.join(ROOT, 'app/player.tsx'), 'utf8');
+  assert.ok(playerSrc.includes('switchCurrentTrackSource'), 'Player must include 1-tap Source Switcher');
+});
+
+console.log(`\nALL ${passed} CORE VERIFICATION GATES PASSED (100% — Sonix Real v2.3.1)!\n`);

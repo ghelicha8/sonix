@@ -163,9 +163,14 @@ export async function requestAndroid11TelegramFolderAccess(): Promise<{
   }
 
   try {
-    const initialUri = LegacyFS.StorageAccessFramework.getUriForDirectoryInRoot(
-      'Download/Telegram'
-    );
+    let initialUri: string | undefined;
+    try {
+      initialUri = LegacyFS.StorageAccessFramework.getUriForDirectoryInRoot(
+        'Android/data/org.telegram.messenger/files/Telegram/Telegram Audio'
+      );
+    } catch {
+      initialUri = LegacyFS.StorageAccessFramework.getUriForDirectoryInRoot('Download/Telegram');
+    }
     const perm = await LegacyFS.StorageAccessFramework.requestDirectoryPermissionsAsync(initialUri);
     if (!perm.granted || !perm.directoryUri) {
       return {

@@ -1,223 +1,204 @@
-import React, { useMemo, useState } from 'react';
-import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { WebView } from 'react-native-webview';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  resolveYouTubeStreamUrls,
+  searchYouTubeMusicLive,
+} from '../../features/aggregator/youtubeClient';
 import { useSonixTheme } from '../../theme/ThemeContext';
 import type { Track } from '../../types';
-import {
-  buildSoundCloudEmbedUrl,
-  buildSpotifyEmbedUrl,
-  buildYouTubeEmbedUrl,
-} from '../../services/platformAdapters';
 
-const ANDROID_CHROME_UA =
-  'Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.200 Mobile Safari/537.36';
-
-function buildYoutubeHtmlDocument(embedSrc: string, bgColor: string): string {
-  const safeSrc = embedSrc.replace(/"/g, '&quot;');
-  return `<!DOCTYPE html>
-<html>
-<head>
-  <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
-  <meta name="referrer" content="strict-origin-when-cross-origin" />
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { width: 100%; height: 100%; background: ${bgColor}; overflow: hidden; }
-    iframe { width: 100%; height: 100%; border: 0; display: block; }
-  </style>
-</head>
-<body>
-  <iframe
-    src="${safeSrc}"
-    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-    referrerpolicy="strict-origin-when-cross-origin"
-    allowfullscreen
-  ></iframe>
-</body>
-</html>`;
-}
-
-function buildDirectVideoHtmlDocument(videoUrl: string, posterUrl: string | undefined, aspectFit: string, bgColor: string): string {
-  const safeVideo = videoUrl.replace(/"/g, '&quot;');
-  const safePoster = (posterUrl || '').replace(/"/g, '&quot;');
-  return `<!DOCTYPE html>
-<html>
-<head>
-  <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { width: 100%; height: 100%; background: ${bgColor}; overflow: hidden; display: flex; align-items: center; justify-content: center; }
-    video { width: 100%; height: 100%; object-fit: ${aspectFit}; background: #000; }
-  </style>
-</head>
-<body>
-  <video controls autoplay playsinline webkit-playsinline poster="${safePoster}" src="${safeVideo}"></video>
-</body>
-</html>`;
-}
+import { getNativeVideoComponent } from './nativeVideoLoader';
 
 /**
- * Real Cross-Platform Video & Embedded Media Player (Zero YouTube Error 153!):
- * - Priority 1: Direct resolved full-length `track.videoStreamUrl` in HTML5 `<video>` (Web + Native WebView)
- * - Priority 2: Official YouTube IFrame served with `baseUrl: 'https://www.youtube.com/'`,
- *   `origin=https://www.youtube.com`, `strict-origin-when-cross-origin` referrer, and Chrome Android UA
- * - Priority 3: SoundCloud / Spotify Official Embed or clean fallback action.
+ * Direct Native Video & Live Media Player (ZERO YouTube Error 152-4 / Error 153!):
+ * - Resolves the direct MP4/HLS `videoStreams` URL from InnerTube `ANDROID_VR`/`IOS` + Piped + Invidious.
+ * - On Android & iOS: plays the direct video stream inside native **`react-native-video`**
+ *   with working `16:9` / `21:9` / `Fill` resizeMode and real Android Picture-in-Picture (PiP)!
+ *   Never triggers YouTube's third-party iframe `embeddable: false` Error 152-4!
+ * - On Web: plays inside native HTML5 `<video controls playsInline />`.
  */
 export function EmbeddedPlatformPlayer({
   track,
   autoplay = true,
-  height = 220,
+  height = 228,
   aspectMode = '16:9',
+  pipEnabled = false,
   onFallbackAudioMode,
 }: {
   track: Track;
   autoplay?: boolean;
   height?: number;
   aspectMode?: '16:9' | '21:9' | 'fill';
+  pipEnabled?: boolean;
   onFallbackAudioMode?: () => void;
 }) {
   const { palette } = useSonixTheme();
-  const [embedError, setEmbedError] = useState(false);
+  const [directVideoUrl, setDirectVideoUrl] = useState<string | null>(track.videoStreamUrl || null);
+  const [resolving, setResolving] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
+  const [retrySeed, setRetrySeed] = useState(0);
 
-  const objectFit = aspectMode === 'fill' ? 'cover' : 'contain';
+  useEffect(() => {
+    let active = true;
+    setVideoError(null);
 
-  const resolvedSrc = useMemo(() => {
-    if (track.youtubeId) return buildYouTubeEmbedUrl(track.youtubeId, autoplay);
-    if (track.embedUrl) {
-      if (track.embedUrl.includes('youtube.com/embed') && !track.embedUrl.includes('origin=')) {
-        const sep = track.embedUrl.includes('?') ? '&' : '?';
-        return `${track.embedUrl}${sep}origin=${encodeURIComponent('https://www.youtube.com')}&widget_referrer=${encodeURIComponent('https://www.youtube.com')}`;
-      }
-      return track.embedUrl;
+    if (track.videoStreamUrl && retrySeed === 0) {
+      setDirectVideoUrl(track.videoStreamUrl);
+      setResolving(false);
+      return;
     }
-    if (track.soundcloudUrl) return buildSoundCloudEmbedUrl(track.soundcloudUrl, autoplay);
-    if (track.spotifyId) return buildSpotifyEmbedUrl(track.spotifyId);
-    return null;
-  }, [track.youtubeId, track.embedUrl, track.soundcloudUrl, track.spotifyId, autoplay]);
 
-  // Priority 1: Direct resolved MP4 video stream (zero Error 153 possible!)
-  if (track.videoStreamUrl) {
+    (async () => {
+      setResolving(true);
+      setDirectVideoUrl(null);
+      try {
+        let vidId = track.youtubeId;
+        if (!vidId) {
+          const ytVids = await searchYouTubeMusicLive(
+            `${track.artistName} ${track.title} official music video`,
+            3,
+            'videos'
+          );
+          vidId = ytVids[0]?.youtubeId;
+        }
+        if (!vidId) {
+          if (active) setVideoError('No direct music video stream found for this track.');
+          return;
+        }
+        const resolved = await resolveYouTubeStreamUrls(vidId);
+        if (!active) return;
+        if (resolved.videoUrl) {
+          setDirectVideoUrl(resolved.videoUrl);
+        } else {
+          setVideoError('Direct MP4 video stream is temporarily unavailable on current network.');
+        }
+      } catch {
+        if (active) setVideoError('Could not fetch direct video stream.');
+      } finally {
+        if (active) setResolving(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [track.id, track.youtubeId, track.videoStreamUrl, track.artistName, track.title, retrySeed]);
+
+  if (resolving) {
+    return (
+      <View
+        style={[
+          styles.fallback,
+          { height, backgroundColor: '#05070E', borderColor: palette.border, gap: 10 },
+        ]}
+      >
+        <ActivityIndicator size="small" color={palette.primary} />
+        <Text style={{ color: '#F8FAFC', fontSize: 12.5, fontWeight: '800' }}>
+          Resolving direct HD video stream (Zero Error 152-4)...
+        </Text>
+      </View>
+    );
+  }
+
+  if (directVideoUrl && !videoError) {
     if (Platform.OS === 'web') {
       return (
         <View style={[styles.frame, { height, borderColor: palette.border, backgroundColor: '#000' }]}>
           <video
-            src={track.videoStreamUrl}
+            src={directVideoUrl}
             poster={track.coverImage}
             controls
             autoPlay={autoplay}
             playsInline
-            style={{ width: '100%', height: '100%', objectFit, backgroundColor: '#000', display: 'block' }}
+            onError={() => setVideoError('Direct MP4 stream blocked by browser CORS.')}
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: aspectMode === 'fill' ? 'cover' : 'contain',
+              backgroundColor: '#000',
+              display: 'block',
+            }}
           />
         </View>
       );
     }
 
-    return (
-      <View style={[styles.frame, { height, borderColor: palette.border, backgroundColor: '#000' }]}>
-        <WebView
-          source={{
-            html: buildDirectVideoHtmlDocument(track.videoStreamUrl, track.coverImage, objectFit, '#000000'),
-            baseUrl: 'https://www.youtube.com/',
-          }}
-          originWhitelist={['*']}
-          userAgent={ANDROID_CHROME_UA}
-          style={{ flex: 1, backgroundColor: '#000' }}
-          allowsInlineMediaPlayback
-          allowsFullscreenVideo
-          mediaPlaybackRequiresUserAction={false}
-          javaScriptEnabled
-          domStorageEnabled
-        />
-      </View>
-    );
-  }
-
-  // Fallback when no embed source exists or embed reported an error
-  if (!resolvedSrc || embedError) {
-    return (
-      <View style={[styles.fallback, { height, backgroundColor: palette.surfaceElevated, borderColor: palette.border }]}>
-        <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: '800', textAlign: 'center' }}>
-          {embedError
-            ? 'Embedded Video Restricted by Publisher'
-            : `Full-Length Audio Engine Active (${track.platform.toUpperCase()})`}
-        </Text>
-        <Text style={{ color: palette.textMuted, fontSize: 12, textAlign: 'center', marginTop: 4, paddingHorizontal: 16 }}>
-          {embedError
-            ? 'Switch to Audio Mode for seamless full-length playback, or open the official watch page.'
-            : 'No music video stream is attached to this track.'}
-        </Text>
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-          {onFallbackAudioMode && (
-            <Pressable
-              onPress={onFallbackAudioMode}
-              style={[styles.fallbackBtn, { backgroundColor: palette.primary }]}
-            >
-              <Text style={{ color: palette.textOnPrimary, fontSize: 12, fontWeight: '800' }}>
-                Play Full Audio
-              </Text>
-            </Pressable>
-          )}
-          {track.externalUrl && (
-            <Pressable
-              onPress={() => void Linking.openURL(track.externalUrl!)}
-              style={[styles.fallbackBtn, { backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border }]}
-            >
-              <Text style={{ color: palette.text, fontSize: 12, fontWeight: '800' }}>Open Official Video</Text>
-            </Pressable>
-          )}
+    const NativeVideo = getNativeVideoComponent();
+    if (NativeVideo) {
+      return (
+        <View style={[styles.frame, { height, borderColor: palette.border, backgroundColor: '#000' }]}>
+          <NativeVideo
+            source={{
+              uri: directVideoUrl,
+              headers: {
+                'User-Agent':
+                  'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+              },
+            }}
+            poster={track.coverImage}
+            posterResizeMode="cover"
+            resizeMode={aspectMode === 'fill' ? 'cover' : 'contain'}
+            paused={!autoplay}
+            controls
+            playInBackground={false}
+            enterPictureInPictureOnLeave={pipEnabled}
+            style={{ width: '100%', height: '100%', backgroundColor: '#000' }}
+            onError={() =>
+              setVideoError('Direct video stream expired or blocked on current network.')
+            }
+          />
         </View>
-      </View>
-    );
+      );
+    }
   }
-
-  if (Platform.OS === 'web') {
-    return (
-      <View style={[styles.frame, { height, borderColor: palette.border }]}>
-        <iframe
-          src={resolvedSrc}
-          style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-          referrerPolicy="strict-origin-when-cross-origin"
-          allowFullScreen
-          title={track.title}
-        />
-      </View>
-    );
-  }
-
-  const isYouTube = resolvedSrc.includes('youtube.com/embed');
 
   return (
-    <View style={[styles.frame, { height, borderColor: palette.border }]}>
-      <WebView
-        source={
-          isYouTube
-            ? {
-                html: buildYoutubeHtmlDocument(resolvedSrc, palette.background),
-                baseUrl: 'https://www.youtube.com/',
-              }
-            : {
-                uri: resolvedSrc,
-                headers: {
-                  Referer: 'https://www.youtube.com/',
-                },
-              }
-        }
-        originWhitelist={['*']}
-        userAgent={ANDROID_CHROME_UA}
-        style={{ flex: 1, backgroundColor: palette.background }}
-        allowsInlineMediaPlayback
-        allowsFullscreenVideo
-        mediaPlaybackRequiresUserAction={false}
-        javaScriptEnabled
-        domStorageEnabled
-        thirdPartyCookiesEnabled
-        sharedCookiesEnabled
-        mixedContentMode="compatibility"
-        onError={() => setEmbedError(true)}
-        onHttpError={(evt) => {
-          if (evt.nativeEvent.statusCode >= 400) setEmbedError(true);
+    <View
+      style={[
+        styles.fallback,
+        { height, backgroundColor: palette.surfaceElevated, borderColor: palette.border },
+      ]}
+    >
+      <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: '800', textAlign: 'center' }}>
+        {videoError || 'Full-Length Audio Engine Ready'}
+      </Text>
+      <Text
+        style={{
+          color: palette.textMuted,
+          fontSize: 11.5,
+          textAlign: 'center',
+          marginTop: 4,
+          paddingHorizontal: 14,
         }}
-      />
+      >
+        Direct native playback avoids YouTube Error 152-4 restrictions. Retry stream, connect Note Shield, or return to Audio Mode.
+      </Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 12 }}>
+        <Pressable
+          onPress={() => setRetrySeed((s) => s + 1)}
+          style={[styles.fallbackBtn, { backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.primary }]}
+        >
+          <Text style={{ color: palette.primary, fontSize: 12, fontWeight: '800' }}>Retry Direct Video</Text>
+        </Pressable>
+        {onFallbackAudioMode && (
+          <Pressable
+            onPress={onFallbackAudioMode}
+            style={[styles.fallbackBtn, { backgroundColor: palette.primary }]}
+          >
+            <Text style={{ color: palette.textOnPrimary, fontSize: 12, fontWeight: '800' }}>
+              Play Full Audio
+            </Text>
+          </Pressable>
+        )}
+        {track.externalUrl && (
+          <Pressable
+            onPress={() => void Linking.openURL(track.externalUrl!)}
+            style={[styles.fallbackBtn, { backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border }]}
+          >
+            <Text style={{ color: palette.text, fontSize: 12, fontWeight: '800' }}>Watch Official</Text>
+          </Pressable>
+        )}
+      </View>
     </View>
   );
 }
@@ -238,7 +219,7 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   fallbackBtn: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
   },

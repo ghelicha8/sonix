@@ -21,6 +21,7 @@ import {
   VideoFilmIcon,
 } from '../src/components/icons/MusicalNoteIcons';
 import { ModalShell } from '../src/components/layout/ModalShell';
+import { NetworkHealthCard } from '../src/components/settings/NetworkHealthCard';
 import { CustomPaletteEditor } from '../src/components/theme/CustomPaletteEditor';
 import { ThemePreviewCard } from '../src/components/theme/ThemePreviewCard';
 import { AnimatedPressable } from '../src/components/ui/AnimatedPressable';
@@ -64,6 +65,8 @@ export default function SettingsScreen() {
     checkAppUpdate,
     installAppUpdate,
     cancelAppUpdateDownload,
+    exportFullSonixBackup,
+    restoreFullSonixBackup,
   } = useSonixStore();
   const { palette, uiStyle, effects, typography, t, isRTL, formFactor } = useSonixTheme();
   const [openSections, setOpenSections] = useState<Record<SectionKey, boolean>>({
@@ -71,7 +74,7 @@ export default function SettingsScreen() {
     B: true,
     C: true,
     D: false,
-    E: false,
+    E: true,
     F: true,
     G: true,
   });
@@ -79,6 +82,9 @@ export default function SettingsScreen() {
   const [editingCustomPalette, setEditingCustomPalette] = useState<CustomPalette | null>(null);
   const [showCustomEditor, setShowCustomEditor] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [restoreBoxOpen, setRestoreBoxOpen] = useState(false);
+  const [restoreJsonInput, setRestoreJsonInput] = useState('');
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const installedVersion = getInstalledAppVersion();
 
   // Remember initial theme when opening Settings so "Compare" toggle in Live Preview compares current vs starting!
@@ -1075,9 +1081,72 @@ export default function SettingsScreen() {
                 textColor={palette.text}
                 isRTL={isRTL}
               />
+
+              {/* One-Tap Portable .sonixbackup File Export & Restore */}
+              <View style={{ height: 1, backgroundColor: palette.border, marginVertical: 4 }} />
+              <Text style={[styles.label, { color: palette.primary }]}>
+                Portable Backup (.sonixbackup) — Playlists, Artists & Favorites
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <SonixButton
+                  label="Export .sonixbackup"
+                  active
+                  compact
+                  onPress={async () => {
+                    const msg = await exportFullSonixBackup();
+                    setBackupNotice(msg);
+                  }}
+                  style={{ flex: 1 }}
+                />
+                <SonixButton
+                  label={restoreBoxOpen ? 'Close Restore' : 'Restore Backup'}
+                  compact
+                  onPress={() => setRestoreBoxOpen((v) => !v)}
+                  style={{ flex: 1 }}
+                />
+              </View>
+              {restoreBoxOpen && (
+                <View style={{ gap: 6 }}>
+                  <TextInput
+                    value={restoreJsonInput}
+                    onChangeText={setRestoreJsonInput}
+                    multiline
+                    placeholder="Paste .sonixbackup JSON content here..."
+                    placeholderTextColor={palette.textMuted}
+                    style={[
+                      styles.textInput,
+                      {
+                        color: palette.text,
+                        borderColor: palette.border,
+                        backgroundColor: palette.backgroundSecondary,
+                        minHeight: 72,
+                      },
+                    ]}
+                  />
+                  <SonixButton
+                    label="Apply Restore to SQLite"
+                    active
+                    compact
+                    onPress={async () => {
+                      const msg = await restoreFullSonixBackup(restoreJsonInput);
+                      setBackupNotice(msg);
+                      setRestoreJsonInput('');
+                      setRestoreBoxOpen(false);
+                    }}
+                  />
+                </View>
+              )}
+              {backupNotice ? (
+                <Text style={{ color: palette.success, fontSize: 11.5, fontWeight: '700' }}>
+                  {backupNotice}
+                </Text>
+              ) : null}
             </View>
           )}
         </SonixCard>
+
+        {/* Live Network & Stream Health Diagnostic Badge */}
+        <NetworkHealthCard />
 
         {/* F. Quick Access to Dedicated Studios */}
         <SonixCard>

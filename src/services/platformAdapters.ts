@@ -44,6 +44,8 @@ import {
   expandMultilingualQuery,
   fetchCompleteArtistDiscography,
   runOmnisearchLive,
+  searchItunesMusicDirect,
+  strictMatchesArtist,
 } from '../features/search-lyrics/omnisearch';
 import type { Artist, PlatformSource, PodcastShow, Track } from '../types';
 
@@ -69,17 +71,19 @@ export {
   resolveYouTubeStreamUrls,
   runOmnisearchLive,
   searchDeezerLive,
+  searchItunesMusicDirect,
   searchPodcastShowsLive,
   searchSoundCloudArtistsLive,
   searchSoundCloudLive,
   searchSpotifyAndCatalogLive,
   searchYouTubeMusicLive,
+  strictMatchesArtist,
   translateTextLive,
 };
 
 /**
- * Unified Live Omnisearch across ALL Real Platforms (Deezer + Spotify + YouTube Music + SoundCloud + Podcasts + Local)
- * with Persian <-> Finglish expansion and Unified Top Artist Match ranking.
+ * Unified Live Omnisearch across ALL Real Platforms (Deezer + iTunes + Spotify + YouTube Music + SoundCloud + Podcasts + Local)
+ * with Location-First Ranking, Persian <-> Finglish expansion, and Unified Top Artist Match.
  */
 export async function searchAllPlatformsLive(
   query: string,
@@ -87,6 +91,7 @@ export async function searchAllPlatformsLive(
     platform?: 'all' | 'spotify' | 'youtube' | 'soundcloud' | 'castbox' | 'instagram';
     spotifyAccessToken?: string;
     localTracks?: Track[];
+    regionCode?: string;
   }
 ): Promise<{ topArtist: Artist | null; tracks: Track[]; artists: Artist[]; podcasts: PodcastShow[] }> {
   const res = await runOmnisearchLive(query, options);

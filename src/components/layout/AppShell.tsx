@@ -1,8 +1,6 @@
 import { usePathname, useRouter } from 'expo-router';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
-  ActivityIndicator,
-  Animated,
   Platform,
   ScrollView,
   StyleSheet,
@@ -12,7 +10,6 @@ import {
   ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { audioEngine } from '../../services/audioEngine';
 import { useSonixStore } from '../../state/SonixStore';
 import { useSonixTheme } from '../../theme/ThemeContext';
 import { applyWebStyle, getSurfaceTokens } from '../../theme/uiStyles';
@@ -22,9 +19,7 @@ import {
   CloseIcon,
   MusicalNoteIcon,
   MusicalNoteShieldIcon,
-  PlayPauseIcon,
   SettingsGearIcon,
-  SkipIcon,
   SonixCrystalLogo,
   TabArtistsNoteIcon,
   TabHomeNoteIcon,
@@ -32,10 +27,8 @@ import {
   TabPodcastsNoteIcon,
   TabSearchNoteIcon,
 } from '../icons/MusicalNoteIcons';
-import { AddToPlaylistModal } from '../ui/AddToPlaylistModal';
 import { AmbientBackground } from '../ui/AmbientBackground';
 import { AnimatedPressable } from '../ui/AnimatedPressable';
-import { HeartBeatButton, TrackCoverArt } from '../ui/SonixPrimitives';
 
 export const SAFE_SCROLL_PADDING_BOTTOM = 196;
 
@@ -51,13 +44,7 @@ export function AppShell({ children }: AppShellProps) {
 
   const {
     currentTrack,
-    isPlaying,
-    isBuffering,
     positionSec,
-    togglePlayPause,
-    nextTrack,
-    favoriteIds,
-    toggleFavorite,
     noteShieldConnected,
     activeNode,
     emergencySwitchNode,
@@ -73,41 +60,6 @@ export function AppShell({ children }: AppShellProps) {
   const { palette, uiStyle, effects, t, isRTL, formFactor, morphTransitionCss } = useSonixTheme();
   const [notifOpen, setNotifOpen] = useState(false);
   const [shieldToast, setShieldToast] = useState<string | null>(null);
-  const [eqBars, setEqBars] = useState<number[]>([0.4, 0.7, 0.5, 0.85, 0.35]);
-
-  const haloAnim = useRef(new Animated.Value(0)).current;
-  const phaseRef = useRef<number>(0);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      phaseRef.current += 1;
-      setEqBars(audioEngine.getSpectrumBars(5, phaseRef.current));
-    }, settings.batterySaverMode ? 450 : 120);
-    return () => clearInterval(interval);
-  }, [settings.batterySaverMode]);
-
-  useEffect(() => {
-    if (!isPlaying || settings.batterySaverMode) {
-      haloAnim.setValue(0);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(haloAnim, {
-          toValue: 1,
-          duration: 1100,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(haloAnim, {
-          toValue: 0,
-          duration: 1100,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [isPlaying, settings.batterySaverMode, haloAnim]);
 
   const isWebWideScreen = Platform.OS === 'web' && rawWidth >= 900;
   const showMobileFrame = isWebWideScreen && settings.previewViewport === 'mobile';
@@ -198,10 +150,6 @@ export function AppShell({ children }: AppShellProps) {
     },
   ];
 
-  const isLiked = currentTrack ? favoriteIds.includes(currentTrack.id) : false;
-  const progressPct = currentTrack
-    ? Math.min(100, (positionSec / Math.max(1, currentTrack.durationSec)) * 100)
-    : 0;
   const shieldColor = noteShieldConnected ? palette.success : palette.danger;
   const pingLabel =
     noteShieldConnected && activeNode
@@ -508,117 +456,6 @@ export function AppShell({ children }: AppShellProps) {
 
           <View style={{ flex: 1 }}>{children}</View>
 
-          {/* High-Opacity Obsidian Floating Mini-Player (pointerEvents="box-none" wrapper, zero bleed) */}
-          {currentTrack && (
-            <View
-              pointerEvents="box-none"
-              style={[
-                styles.miniPlayerWrap,
-                {
-                  bottom: showDesktopSidebar ? 14 : Math.max(76, 70 + insets.bottom),
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.miniPlayer,
-                  {
-                    backgroundColor: obsidianSurface,
-                    borderColor: palette.primary,
-                    borderWidth: 1.2,
-                    borderRadius: 18,
-                  },
-                ]}
-              >
-                <View style={[styles.miniProgressBg, { backgroundColor: palette.border }]}>
-                  <View
-                    style={[
-                      styles.miniProgressFill,
-                      { width: `${progressPct}%`, backgroundColor: palette.primary },
-                    ]}
-                  />
-                </View>
-
-                <View style={[styles.miniRow, isRTL && { flexDirection: 'row-reverse' }]}>
-                  <AnimatedPressable
-                    onPress={() => router.push('/player')}
-                    style={[styles.miniTrackInfo, isRTL && { flexDirection: 'row-reverse' }]}
-                  >
-                    <Animated.View
-                      style={{
-                        borderRadius: 14,
-                        padding: 2,
-                        borderWidth: 1.5,
-                        borderColor: palette.primary,
-                        opacity: haloAnim.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: [0.85, 1],
-                        }),
-                        transform: [
-                          {
-                            scale: haloAnim.interpolate({
-                              inputRange: [0, 1],
-                              outputRange: [1, 1.05],
-                            }),
-                          },
-                        ],
-                      }}
-                    >
-                      <TrackCoverArt track={currentTrack} size={42} radius={11} />
-                    </Animated.View>
-
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={[styles.miniTitle, { color: palette.text }]} numberOfLines={1}>
-                        {currentTrack.title}
-                      </Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                        <Text style={{ color: palette.textMuted, fontSize: 11.5, flexShrink: 1 }} numberOfLines={1}>
-                          {currentTrack.artistName}
-                        </Text>
-                        <View style={styles.miniEqRow}>
-                          {eqBars.map((val, i) => (
-                            <View
-                              key={i}
-                              style={{
-                                width: 2.5,
-                                height: Math.max(4, Math.round(val * 14)),
-                                borderRadius: 2,
-                                backgroundColor: i % 2 === 0 ? palette.primary : palette.secondary,
-                              }}
-                            />
-                          ))}
-                        </View>
-                      </View>
-                    </View>
-                  </AnimatedPressable>
-
-                  <View style={styles.miniControls}>
-                    <HeartBeatButton
-                      liked={isLiked}
-                      onPress={() => toggleFavorite(currentTrack.id)}
-                      size={21}
-                    />
-                    <AnimatedPressable
-                      onPress={togglePlayPause}
-                      haptic
-                      stopPropagation
-                      style={[styles.miniPlayBtn, { backgroundColor: palette.primary }]}
-                    >
-                      {isBuffering ? (
-                        <ActivityIndicator size="small" color={palette.textOnPrimary} />
-                      ) : (
-                        <PlayPauseIcon playing={isPlaying} size={17} color={palette.textOnPrimary} />
-                      )}
-                    </AnimatedPressable>
-                    <AnimatedPressable onPress={nextTrack} haptic stopPropagation style={{ padding: 6 }}>
-                      <SkipIcon direction="next" size={17} color={palette.text} />
-                    </AnimatedPressable>
-                  </View>
-                </View>
-              </View>
-            </View>
-          )}
-
           {!showDesktopSidebar && (
             <View
               pointerEvents="box-none"
@@ -698,8 +535,6 @@ export function AppShell({ children }: AppShellProps) {
           )}
         </View>
       </View>
-
-      <AddToPlaylistModal />
     </View>
   );
 

@@ -20,6 +20,8 @@ import {
   SonixPill,
   TrackCoverArt,
 } from '../../src/components/ui/SonixPrimitives';
+import { SwipeableTrackRow } from '../../src/components/ui/SwipeableTrackRow';
+import { expandMultilingualQuery, strictMatchesArtist } from '../../src/features/search-lyrics/omnisearch';
 import { useSonixStore } from '../../src/state/SonixStore';
 import { useSonixTheme } from '../../src/theme/ThemeContext';
 import type { Artist, Track } from '../../src/types';
@@ -90,10 +92,12 @@ export default function ArtistDetailScreen() {
   }
 
   const followed = isArtistFollowed(artist.id);
+  const aliases = expandMultilingualQuery(artist.name).aliases;
   const matchingLocal = tracks.filter(
     (tr) =>
       !tr.deletedAt &&
-      (tr.artistId === artist.id || tr.artistName.toLowerCase().includes(artist.name.toLowerCase()))
+      (tr.artistId === artist.id ||
+        strictMatchesArtist(tr, artist.name, aliases, artist.isPodcastCreator))
   );
   const mergedAll = allDiscography.length > 0 ? allDiscography : matchingLocal;
   const mergedTop = topTracks.length > 0 ? topTracks : mergedAll.slice(0, 12);
@@ -112,7 +116,7 @@ export default function ArtistDetailScreen() {
         keyboardShouldPersistTaps="always"
         contentContainerStyle={[
           styles.container,
-          { paddingBottom: Math.max(insets.bottom, 24) + 40 },
+          { paddingBottom: Math.max(insets.bottom, 24) + 140 },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -235,47 +239,49 @@ export default function ArtistDetailScreen() {
               </Text>
             ) : (
               displayedList.map((tr, idx) => (
-                <View key={tr.id} style={styles.trackRow}>
-                  <Text style={{ color: palette.textMuted, fontSize: 11, fontWeight: '800', width: 20 }}>
-                    {idx + 1}
-                  </Text>
-                  <AnimatedPressable
-                    onPress={() => playTrack(tr)}
-                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9, minWidth: 0 }}
-                  >
-                    <TrackCoverArt track={tr} size={46} radius={10} />
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={{ color: palette.text, fontWeight: '800', fontSize: 13.5 }} numberOfLines={1}>
-                        {tr.title}
-                      </Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
-                        <PlatformIcon platform={tr.platform} size={12} />
-                        <Text style={{ color: palette.textMuted, fontSize: 11.5, flex: 1 }} numberOfLines={1}>
-                          {tr.album} • {Math.floor(tr.durationSec / 60)}:{String(tr.durationSec % 60).padStart(2, '0')}
+                <SwipeableTrackRow key={tr.id} track={tr}>
+                  <View style={styles.trackRow}>
+                    <Text style={{ color: palette.textMuted, fontSize: 11, fontWeight: '800', width: 20 }}>
+                      {idx + 1}
+                    </Text>
+                    <AnimatedPressable
+                      onPress={() => playTrack(tr)}
+                      style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9, minWidth: 0 }}
+                    >
+                      <TrackCoverArt track={tr} size={46} radius={10} />
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={{ color: palette.text, fontWeight: '800', fontSize: 13.5 }} numberOfLines={1}>
+                          {tr.title}
                         </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
+                          <PlatformIcon platform={tr.platform} size={12} />
+                          <Text style={{ color: palette.textMuted, fontSize: 11.5, flex: 1 }} numberOfLines={1}>
+                            {tr.album} • {Math.floor(tr.durationSec / 60)}:{String(tr.durationSec % 60).padStart(2, '0')}
+                          </Text>
+                        </View>
                       </View>
-                    </View>
-                  </AnimatedPressable>
-                  <AnimatedPressable
-                    onPress={() => openPlaylistPicker(tr)}
-                    stopPropagation
-                    style={{ padding: 5 }}
-                    accessibilityLabel="Add to Playlist"
-                  >
-                    <PlusCircleIcon size={18} color={palette.primary} />
-                  </AnimatedPressable>
-                  <SonixButton
-                    active
-                    compact
-                    icon={<PlayPauseIcon playing={false} size={13} color={palette.textOnPrimary} />}
-                    onPress={() => playTrack(tr)}
-                  />
-                  <HeartBeatButton
-                    liked={favoriteIds.includes(tr.id)}
-                    onPress={() => toggleFavorite(tr.id)}
-                    size={19}
-                  />
-                </View>
+                    </AnimatedPressable>
+                    <AnimatedPressable
+                      onPress={() => openPlaylistPicker(tr)}
+                      stopPropagation
+                      style={{ padding: 5 }}
+                      accessibilityLabel="Add to Playlist"
+                    >
+                      <PlusCircleIcon size={18} color={palette.primary} />
+                    </AnimatedPressable>
+                    <SonixButton
+                      active
+                      compact
+                      icon={<PlayPauseIcon playing={false} size={13} color={palette.textOnPrimary} />}
+                      onPress={() => playTrack(tr)}
+                    />
+                    <HeartBeatButton
+                      liked={favoriteIds.includes(tr.id)}
+                      onPress={() => toggleFavorite(tr.id)}
+                      size={19}
+                    />
+                  </View>
+                </SwipeableTrackRow>
               ))
             )}
           </View>

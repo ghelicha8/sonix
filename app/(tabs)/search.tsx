@@ -21,6 +21,7 @@ import {
   SonixPill,
   TrackCoverArt,
 } from '../../src/components/ui/SonixPrimitives';
+import { SwipeableTrackRow } from '../../src/components/ui/SwipeableTrackRow';
 import { resolveUniversalMediaLinkLive } from '../../src/services/platformAdapters';
 import { useSonixStore } from '../../src/state/SonixStore';
 import { useSonixTheme } from '../../src/theme/ThemeContext';
@@ -503,49 +504,51 @@ export default function SearchScreen() {
           </View>
 
           {displayedTracks.map((tr) => (
-            <SonixCard key={tr.id}>
-              <View style={[styles.resultRow, isRTL && { flexDirection: 'row-reverse' }]}>
-                <AnimatedPressable
-                  onPress={() => playTrack(tr)}
-                  style={[styles.resultMainTap, isRTL && { flexDirection: 'row-reverse' }]}
-                >
-                  <TrackCoverArt track={tr} size={48} radius={11} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={{ color: palette.text, fontWeight: '800', fontSize: 14 }} numberOfLines={1}>
-                      {tr.title}
-                    </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2, minWidth: 0 }}>
-                      <PlatformIcon platform={tr.platform} size={13} />
-                      <Text style={{ color: palette.textMuted, fontSize: 11.5, flex: 1 }} numberOfLines={1}>
-                        {tr.artistName} • {tr.platform.toUpperCase()} • {Math.floor(tr.durationSec / 60)}:{String(tr.durationSec % 60).padStart(2, '0')}
+            <SwipeableTrackRow key={tr.id} track={tr}>
+              <SonixCard>
+                <View style={[styles.resultRow, isRTL && { flexDirection: 'row-reverse' }]}>
+                  <AnimatedPressable
+                    onPress={() => playTrack(tr)}
+                    style={[styles.resultMainTap, isRTL && { flexDirection: 'row-reverse' }]}
+                  >
+                    <TrackCoverArt track={tr} size={48} radius={11} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ color: palette.text, fontWeight: '800', fontSize: 14 }} numberOfLines={1}>
+                        {tr.title}
                       </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2, minWidth: 0 }}>
+                        <PlatformIcon platform={tr.platform} size={13} />
+                        <Text style={{ color: palette.textMuted, fontSize: 11.5, flex: 1 }} numberOfLines={1}>
+                          {tr.artistName} • {tr.platform.toUpperCase()} • {Math.floor(tr.durationSec / 60)}:{String(tr.durationSec % 60).padStart(2, '0')}
+                        </Text>
+                      </View>
                     </View>
-                  </View>
-                </AnimatedPressable>
+                  </AnimatedPressable>
 
-                <AnimatedPressable
-                  onPress={() => openPlaylistPicker(tr)}
-                  stopPropagation
-                  style={{ padding: 5 }}
-                  accessibilityLabel="Add to Playlist"
-                >
-                  <PlusCircleIcon size={19} color={palette.primary} />
-                </AnimatedPressable>
-                <SonixButton
-                  label="15s"
-                  compact
-                  onPress={() => {
-                    previewTrack15s(tr);
-                    setStatusMessage(`15-second preview playing: "${tr.title}"`);
-                  }}
-                />
-                <HeartBeatButton
-                  liked={favoriteIds.includes(tr.id)}
-                  onPress={() => toggleFavorite(tr.id)}
-                  size={20}
-                />
-              </View>
-            </SonixCard>
+                  <AnimatedPressable
+                    onPress={() => openPlaylistPicker(tr)}
+                    stopPropagation
+                    style={{ padding: 5 }}
+                    accessibilityLabel="Add to Playlist"
+                  >
+                    <PlusCircleIcon size={19} color={palette.primary} />
+                  </AnimatedPressable>
+                  <SonixButton
+                    label="15s"
+                    compact
+                    onPress={() => {
+                      previewTrack15s(tr);
+                      setStatusMessage(`15-second preview playing: "${tr.title}"`);
+                    }}
+                  />
+                  <HeartBeatButton
+                    liked={favoriteIds.includes(tr.id)}
+                    onPress={() => toggleFavorite(tr.id)}
+                    size={20}
+                  />
+                </View>
+              </SonixCard>
+            </SwipeableTrackRow>
           ))}
         </View>
       )}

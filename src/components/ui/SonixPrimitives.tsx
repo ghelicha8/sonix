@@ -515,13 +515,20 @@ export function TrackCoverArt({
   size?: number;
   radius?: number;
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [fallbackStep, setFallbackStep] = useState(0);
 
   useEffect(() => {
-    setImgFailed(false);
-  }, [track.coverImage]);
+    setFallbackStep(0);
+  }, [track.coverImage, track.youtubeId]);
 
-  if (track.coverImage && !imgFailed) {
+  const resolvedUri =
+    fallbackStep === 0
+      ? track.coverImage
+      : fallbackStep === 1 && track.youtubeId
+        ? `https://i.ytimg.com/vi/${track.youtubeId}/mqdefault.jpg`
+        : undefined;
+
+  if (resolvedUri) {
     return (
       <View
         style={{
@@ -535,9 +542,9 @@ export function TrackCoverArt({
         }}
       >
         <Image
-          source={{ uri: track.coverImage }}
+          source={{ uri: resolvedUri }}
           style={{ width: size, height: size, resizeMode: 'cover' }}
-          onError={() => setImgFailed(true)}
+          onError={() => setFallbackStep((s) => s + 1)}
         />
       </View>
     );

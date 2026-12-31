@@ -1,5 +1,18 @@
 import type { ThemePalette, Track } from '../types';
 
+function getRuntimeOS(): string {
+  if (typeof process !== 'undefined' && Boolean((process as { versions?: { node?: string } }).versions?.node)) {
+    return 'node';
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { Platform?: { OS?: string } };
+    return rn?.Platform?.OS ?? 'web';
+  } catch {
+    return 'web';
+  }
+}
+
 export interface RGB {
   r: number;
   g: number;
@@ -7,7 +20,7 @@ export interface RGB {
 }
 
 export function hexToRgb(hex: string): RGB {
-  const clean = hex.replace('#', '').trim();
+  const clean = (hex || '#38BDF8').replace('#', '').trim();
   const full =
     clean.length === 3
       ? clean
@@ -16,6 +29,7 @@ export function hexToRgb(hex: string): RGB {
           .join('')
       : clean.padEnd(6, '0').slice(0, 6);
   const num = parseInt(full, 16);
+  if (!Number.isFinite(num)) return { r: 56, g: 189, b: 248 };
   return {
     r: (num >> 16) & 255,
     g: (num >> 8) & 255,
@@ -63,7 +77,7 @@ export function contrastRatio(hexA: string, hexB: string): number {
 }
 
 /**
- * Ensures foreground text meets WCAG AA (>= 4.5:1) against any dynamically extracted background.
+ * Ensures foreground text meets WCAG AA (>= 4.5:1) against any dynamically extracted cover-art background.
  */
 export function ensureWcagContrast(
   fgHex: string,
@@ -85,8 +99,19 @@ export function ensureWcagContrast(
   return target;
 }
 
+function isValidHex(val?: string | null): val is string {
+  return typeof val === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(val.trim());
+}
+
+function colorSaturation(hex: string): number {
+  const { r, g, b } = hexToRgb(hex);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return max === 0 ? 0 : (max - min) / max;
+}
+
 /**
- * Boosts primary accent color so it stands out vibrantly on the generated surface.
+ * Boosts primary accent color so it stands out vibrantly on the generated cover surface.
  */
 function clampAccentVibrancy(colorHex: string, backgroundHex: string, isDark: boolean): string {
   let candidate = colorHex;
@@ -102,7 +127,29 @@ function clampAccentVibrancy(colorHex: string, backgroundHex: string, isDark: bo
 }
 
 /**
- * Builds a complete Full-App Dynamic Cover Theme from extracted album cover colors.
+ * Neutral artistic palette fallback derived solely from track title/artist hash when a track has NO cover artwork.
+ * NEVER maps platforms (youtube -> red, spotify -> green, soundcloud -> orange)!
+ */
+function deriveNeutralFallbackFromTitle(track: Track): [string, string, string] {
+  const seed = `${track.title}::${track.album || ''}`;
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const presets: Array<[string, string, string]> = [
+    ['#1E293B', '#38BDF8', '#818CF8'],
+    ['#1E1B4B', '#A855F7', '#38BDF8'],
+    ['#132A2E', '#2DD4BF', '#60A5FA'],
+    ['#27193A', '#C084FC', '#F472B6'],
+    ['#172554', '#60A5FA', '#34D399'],
+    ['#231942', '#9F86C0', '#E0B1CB'],
+  ];
+  return presets[Math.abs(h) % presets.length];
+}
+
+/**
+ * Builds a complete Full-App Dynamic Cover Theme from REAL extracted album cover pixels.
  * Automatically clamps text & interactive contrast to WCAG AA.
  */
 export function buildDynamicCoverPalette(
@@ -114,20 +161,20 @@ export function buildDynamicCoverPalette(
   const isDark = basePalette.isDark;
 
   const background = isDark
-    ? mixHex('#06070D', dom, highContrast ? 0.12 : 0.22)
-    : mixHex('#F7F8FC', dom, highContrast ? 0.06 : 0.12);
+    ? mixHex('#06070D', dom, highContrast ? 0.14 : 0.28)
+    : mixHex('#F7F8FC', dom, highContrast ? 0.06 : 0.14);
 
   const backgroundSecondary = isDark
-    ? mixHex('#0D101B', dom, 0.28)
-    : mixHex('#EDF1FA', dom, 0.16);
+    ? mixHex('#0D101B', dom, 0.34)
+    : mixHex('#EDF1FA', dom, 0.18);
 
   const surface = isDark
-    ? mixHex('#141828', dom, 0.30)
-    : mixHex('#FFFFFF', dom, 0.06);
+    ? mixHex('#141828', dom, 0.36)
+    : mixHex('#FFFFFF', dom, 0.08);
 
   const surfaceElevated = isDark
-    ? mixHex('#1D2238', vib, 0.26)
-    : mixHex('#F9FAFF', vib, 0.10);
+    ? mixHex('#1D2238', vib, 0.30)
+    : mixHex('#F9FAFF', vib, 0.12);
 
   const primary = clampAccentVibrancy(vib, surface, isDark);
   const secondary = clampAccentVibrancy(acc, surface, isDark);
@@ -149,7 +196,7 @@ export function buildDynamicCoverPalette(
   return {
     id: 'dynamic-cover',
     name: 'Dynamic Cover Chameleon',
-    subtitle: `Morphed live from ${dom} / ${vib}`,
+    subtitle: `Sampled live from cover art (${dom} • ${vib})`,
     isDark,
     background,
     backgroundSecondary,
@@ -165,7 +212,7 @@ export function buildDynamicCoverPalette(
     textSecondary: textMuted,
     textMuted,
     textOnPrimary,
-    border: `rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, ${highContrast ? 0.65 : 0.36})`,
+    border: `rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, ${highContrast ? 0.65 : 0.38})`,
     divider: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.10)',
     glow: `rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, 0.55)`,
     shadow: isDark ? 'rgba(0, 0, 0, 0.62)' : 'rgba(15, 23, 42, 0.16)',
@@ -185,36 +232,111 @@ export function buildDynamicCoverPalette(
   };
 }
 
+const COVER_COLOR_CACHE = new Map<string, [string, string, string]>();
+
 /**
- * Client-side HTML5 Canvas pixel quantizer for Web cover images, with deterministic track-color fallback.
+ * REAL Cover-Art Pixel Color Extractor (ZERO platform-color hardcoding!):
+ * - On Android & iOS: uses `react-native-image-colors` (Android native `Palette` API) directly on `track.coverImage`
+ *   to extract real `dominant`, `vibrant`, and `muted`/`lightVibrant` pixel swatches.
+ * - On Web: samples real cover pixels via HTML5 Canvas (`crossOrigin = 'anonymous'`).
+ * - NEVER falls back to YouTube=Red / Spotify=Green / SoundCloud=Orange platform tints!
  */
 export async function extractCoverColorsFromTrack(
   track: Track | null
 ): Promise<[string, string, string]> {
-  if (!track) return ['#0EA5E9', '#8B5CF6', '#EC4899'];
+  if (!track) return ['#1E293B', '#38BDF8', '#818CF8'];
 
-  if (typeof window !== 'undefined' && typeof document !== 'undefined' && track.coverImage) {
+  const artworkUrl = track.coverImage?.trim();
+  if (!artworkUrl) {
+    return deriveNeutralFallbackFromTitle(track);
+  }
+
+  const cached = COVER_COLOR_CACHE.get(artworkUrl);
+  if (cached) return cached;
+
+  // 1. Native Android / iOS: REAL pixel extraction via `react-native-image-colors` (Android Palette API)
+  const runtimeOS = getRuntimeOS();
+  if (runtimeOS === 'android' || runtimeOS === 'ios') {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const imageColors = require('react-native-image-colors') as {
+        getColors: (
+          url: string,
+          config?: { fallback?: string; cache?: boolean; key?: string; pixelSpacing?: number }
+        ) => Promise<Record<string, string | undefined>>;
+      };
+
+      const res = await imageColors.getColors(artworkUrl, {
+        fallback: '#38BDF8',
+        cache: true,
+        key: artworkUrl,
+        pixelSpacing: 4,
+      });
+
+      if (res) {
+        if (res.platform === 'android') {
+          const dom =
+            (isValidHex(res.darkMuted) && res.darkMuted !== '#38BDF8' ? res.darkMuted : null) ||
+            (isValidHex(res.dominant) ? res.dominant : null) ||
+            (isValidHex(res.average) ? res.average : '#1E293B');
+
+          const candidates = [res.vibrant, res.lightVibrant, res.dominant, res.muted, res.darkVibrant].filter(
+            isValidHex
+          );
+          const vib =
+            candidates.sort((a, b) => colorSaturation(b) - colorSaturation(a))[0] || '#38BDF8';
+
+          const mutedAccent =
+            (isValidHex(res.lightVibrant) && res.lightVibrant !== vib ? res.lightVibrant : null) ||
+            (isValidHex(res.muted) && res.muted !== dom ? res.muted : null) ||
+            (isValidHex(res.darkVibrant) && res.darkVibrant !== vib ? res.darkVibrant : null) ||
+            mixHex(dom, vib, 0.5);
+
+          const extracted: [string, string, string] = [dom, vib, mutedAccent];
+          COVER_COLOR_CACHE.set(artworkUrl, extracted);
+          return extracted;
+        }
+
+        if (res.platform === 'ios') {
+          const dom = isValidHex(res.background) ? res.background : '#1E293B';
+          const vib = isValidHex(res.primary) ? res.primary : '#38BDF8';
+          const acc = isValidHex(res.secondary) ? res.secondary : isValidHex(res.detail) ? res.detail : mixHex(dom, vib, 0.5);
+          const extracted: [string, string, string] = [dom, vib, acc];
+          COVER_COLOR_CACHE.set(artworkUrl, extracted);
+          return extracted;
+        }
+      }
+    } catch {
+      // Fall through cleanly to neutral title-hash fallback (NEVER platform color!)
+    }
+    return deriveNeutralFallbackFromTitle(track);
+  }
+
+  // 2. Web: HTML5 Canvas real pixel quantizer
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     try {
       const sampled = await new Promise<[string, string, string] | null>((resolve) => {
         const img = new window.Image();
         img.crossOrigin = 'anonymous';
-        const timer = setTimeout(() => resolve(null), 900);
+        const timer = setTimeout(() => resolve(null), 1200);
         img.onload = () => {
           clearTimeout(timer);
           try {
             const canvas = document.createElement('canvas');
-            canvas.width = 24;
-            canvas.height = 24;
+            canvas.width = 28;
+            canvas.height = 28;
             const ctx = canvas.getContext('2d');
             if (!ctx) return resolve(null);
-            ctx.drawImage(img, 0, 0, 24, 24);
-            const data = ctx.getImageData(0, 0, 24, 24).data;
+            ctx.drawImage(img, 0, 0, 28, 28);
+            const data = ctx.getImageData(0, 0, 28, 28).data;
             let rSum = 0;
             let gSum = 0;
             let bSum = 0;
             let count = 0;
             let maxSat = -1;
-            let vibHex = track.coverColors[1];
+            let secondSat = -1;
+            let vibHex = '#38BDF8';
+            let mutedHex = '#818CF8';
             for (let i = 0; i < data.length; i += 4) {
               const r = data[i];
               const g = data[i + 1];
@@ -226,9 +348,14 @@ export async function extractCoverColorsFromTrack(
               const max = Math.max(r, g, b);
               const min = Math.min(r, g, b);
               const sat = max === 0 ? 0 : (max - min) / max;
-              if (sat > maxSat && max > 80) {
+              if (sat > maxSat && max > 70) {
+                secondSat = maxSat;
+                mutedHex = vibHex;
                 maxSat = sat;
                 vibHex = rgbToHex({ r, g, b });
+              } else if (sat > secondSat && max > 60) {
+                secondSat = sat;
+                mutedHex = rgbToHex({ r, g, b });
               }
             }
             const domHex = rgbToHex({
@@ -236,7 +363,7 @@ export async function extractCoverColorsFromTrack(
               g: gSum / Math.max(1, count),
               b: bSum / Math.max(1, count),
             });
-            resolve([domHex, vibHex, track.coverColors[2]]);
+            resolve([domHex, vibHex, mutedHex]);
           } catch {
             resolve(null);
           }
@@ -245,13 +372,16 @@ export async function extractCoverColorsFromTrack(
           clearTimeout(timer);
           resolve(null);
         };
-        img.src = track.coverImage!;
+        img.src = artworkUrl;
       });
-      if (sampled) return sampled;
+      if (sampled) {
+        COVER_COLOR_CACHE.set(artworkUrl, sampled);
+        return sampled;
+      }
     } catch {
-      // Fall through to track artwork cover palette
+      // fall through to neutral fallback
     }
   }
 
-  return track.coverColors;
+  return deriveNeutralFallbackFromTitle(track);
 }

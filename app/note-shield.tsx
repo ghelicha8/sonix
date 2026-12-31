@@ -36,6 +36,8 @@ export default function NoteShieldScreen() {
   const insets = useSafeAreaInsets();
   const {
     noteShieldConnected,
+    noteShieldConnecting,
+    noteShieldStatusMsg,
     noteShieldNodes,
     activeNodeIndex,
     activeNode,
@@ -55,6 +57,7 @@ export default function NoteShieldScreen() {
 
   const [protoFilter, setProtoFilter] = useState<ProtoFilter>('ALL');
   const [customInput, setCustomInput] = useState('');
+  const [importingCustom, setImportingCustom] = useState(false);
   const [qrNode, setQrNode] = useState<NoteShieldNode | null>(null);
   const [packQrOpen, setPackQrOpen] = useState(false);
   const [turboSplitOn, setTurboSplitOn] = useState(true);
@@ -69,14 +72,14 @@ export default function NoteShieldScreen() {
     const loop = Animated.loop(
       Animated.timing(radarSpin, {
         toValue: 1,
-        duration: noteShieldScanning ? 1100 : 3600,
+        duration: noteShieldScanning || noteShieldConnecting ? 900 : 3600,
         easing: Easing.linear,
         useNativeDriver: Platform.OS !== 'web',
       })
     );
     loop.start();
     return () => loop.stop();
-  }, [noteShieldScanning, settings.batterySaverMode, radarSpin]);
+  }, [noteShieldScanning, noteShieldConnecting, settings.batterySaverMode, radarSpin]);
 
   const filteredNodes = useMemo(() => {
     if (protoFilter === 'ALL') return noteShieldNodes;
@@ -85,7 +88,7 @@ export default function NoteShieldScreen() {
 
   const showBanner = (msg: string) => {
     setCopyBanner(msg);
-    setTimeout(() => setCopyBanner(null), 2600);
+    setTimeout(() => setCopyBanner(null), 3600);
   };
 
   const handleCopyText = async (text: string, label: string) => {
@@ -98,14 +101,21 @@ export default function NoteShieldScreen() {
   };
 
   const handleImportCustom = async () => {
-    if (!customInput.trim()) return;
-    const added = await importCustomProxyInput(customInput);
-    setCustomInput('');
-    showBanner(
-      added > 0
-        ? `Imported & SHA-256 verified ${added} proxy node(s).`
-        : 'Synced custom subscription URL.'
-    );
+    const raw = customInput.trim();
+    if (!raw || importingCustom) return;
+    setImportingCustom(true);
+    try {
+      const added = await importCustomProxyInput(raw);
+      if (added > 0) {
+        setCustomInput('');
+        setProtoFilter('ALL');
+        showBanner(`Added ${added} config${added === 1 ? '' : 's'} (SHA-256 verified & saved to SQLite).`);
+      } else {
+        showBanner('No new valid proxy URIs found (duplicates skipped or URL unreachable).');
+      }
+    } finally {
+      setImportingCustom(false);
+    }
   };
 
   const runQuickDiagnostics = async () => {
@@ -141,7 +151,11 @@ export default function NoteShieldScreen() {
     await handleCopyText(node.rawUri, `${node.name} (paste directly in ${client})`);
   };
 
-  const shieldColor = noteShieldConnected ? palette.success : palette.danger;
+  const shieldColor = noteShieldConnected
+    ? palette.success
+    : noteShieldConnecting
+      ? palette.warning
+      : palette.danger;
   const protocols: ProtoFilter[] = [
     'ALL',
     'VLESS',
@@ -157,13 +171,13 @@ export default function NoteShieldScreen() {
   return (
     <ModalShell
       title="Musical Note Shield"
-      subtitle={`${noteShieldNodes.length} Live Relays • ${noteShieldSourceMode === 'live-github' ? 'LIVE GITHUB FEEDS' : 'SYNCING'}`}
+      subtitle={`${noteShieldNodes.length} Relays • sing-box Per-App VPN`}
     >
       <ScrollView
         keyboardShouldPersistTaps="always"
         contentContainerStyle={[
           styles.container,
-          { paddingBottom: Math.max(insets.bottom, 24) + 40 },
+          { paddingBottom: Math.max(insets.bottom, 24) + 120 },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -194,7 +208,11 @@ export default function NoteShieldScreen() {
           </View>
 
           <Text style={{ color: shieldColor, fontWeight: '900', fontSize: 17, textAlign: 'center' }}>
-            {noteShieldConnected ? 'SHIELD PROTECTED' : 'SHIELD STANDBY'}
+            {noteShieldConnecting
+              ? 'CONNECTING TUNNEL...'
+              : noteShieldConnected
+                ? 'SHIELD CONNECTED'
+                : 'SHIELD STANDBY'}
           </Text>
           <Text style={{ color: palette.textMuted, fontSize: 12, textAlign: 'center', marginTop: 3 }}>
             {activeNode
@@ -203,18 +221,37 @@ export default function NoteShieldScreen() {
                 }`
               : 'Syncing live GitHub proxy configs...'}
           </Text>
+          {noteShieldStatusMsg ? (
+            <Text
+              style={{
+                color: noteShieldConnected ? palette.success : palette.primary,
+                fontSize: 11.5,
+                fontWeight: '700',
+                textAlign: 'center',
+                marginTop: 5,
+              }}
+            >
+              {noteShieldStatusMsg}
+            </Text>
+          ) : null}
 
           <View style={styles.heroBtnRow}>
             <SonixButton
-              label={noteShieldConnected ? 'Disconnect' : 'Connect Shield'}
+              label={
+                noteShieldConnecting
+                  ? 'Connecting...'
+                  : noteShieldConnected
+                    ? 'Disconnect Shield'
+                    : 'Connect Shield'
+              }
               active={noteShieldConnected}
-              onPress={toggleNoteShield}
+              onPress={() => void toggleNoteShield()}
               style={{ flex: 1 }}
             />
             <SonixButton
               label="Emergency Switch"
               icon={<BoltIcon size={14} color={palette.primary} />}
-              onPress={emergencySwitchNode}
+              onPress={() => void emergencySwitchNode()}
               style={{ flex: 1 }}
             />
           </View>
@@ -237,7 +274,7 @@ export default function NoteShieldScreen() {
               onPress={() => void runQuickDiagnostics()}
             />
             <SonixPill
-              label={turboSplitOn ? 'Turbo Split-DL: ON' : 'Turbo Split-DL'}
+              label={turboSplitOn ? 'Per-App Split: Sonix Only' : 'Per-App Split'}
               active={turboSplitOn}
               onPress={() => setTurboSplitOn((v) => !v)}
             />
@@ -269,7 +306,10 @@ export default function NoteShieldScreen() {
           )}
 
           <Text style={{ color: palette.textMuted, fontSize: 10.5, textAlign: 'center', marginTop: 8 }}>
-            Sources: {noteShieldFetchedSources.join(' • ') || 'amirmahdi73/proxy-migration + GitHub failover'} • Synced: {noteShieldLastSynced}
+            Primary #1: https://github.com/amirmahdi73/proxy-migration
+          </Text>
+          <Text style={{ color: palette.textMuted, fontSize: 10, textAlign: 'center', marginTop: 2 }}>
+            Active Feeds: {noteShieldFetchedSources.join(' • ') || 'amirmahdi73/proxy-migration'} • Synced: {noteShieldLastSynced}
           </Text>
         </SonixCard>
 
@@ -286,7 +326,8 @@ export default function NoteShieldScreen() {
               value={customInput}
               onChangeText={setCustomInput}
               onSubmitEditing={() => void handleImportCustom()}
-              placeholder="Paste https://... subscription or vless:// / trojan:// / tg://proxy..."
+              multiline
+              placeholder="Paste https://... subscription or vless:// / vmess:// / trojan:// / ss:// / tg://proxy..."
               placeholderTextColor={palette.textMuted}
               style={[
                 styles.input,
@@ -294,10 +335,16 @@ export default function NoteShieldScreen() {
                   color: palette.text,
                   borderColor: palette.border,
                   backgroundColor: palette.backgroundSecondary,
+                  maxHeight: 96,
                 },
               ]}
             />
-            <SonixButton label="Add" active compact onPress={() => void handleImportCustom()} />
+            <SonixButton
+              label={importingCustom ? '...' : 'Add'}
+              active
+              compact
+              onPress={() => void handleImportCustom()}
+            />
           </View>
         </SonixCard>
 

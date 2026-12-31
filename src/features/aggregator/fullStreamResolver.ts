@@ -85,31 +85,37 @@ export async function resolveFullTrackStream(
   options?: {
     forceRefresh?: boolean;
     skipSource?: ResolvedFullStream['source'];
+    excludeSources?: ResolvedFullStream['source'][];
+    preferredSource?: 'youtube' | 'soundcloud' | 'local';
     preferProgressive?: boolean;
   }
 ): Promise<ResolvedFullStream | null> {
   const forceRefresh = Boolean(options?.forceRefresh);
-  const skipSource = options?.skipSource;
+  const excluded = new Set<ResolvedFullStream['source']>(options?.excludeSources || []);
+  if (options?.skipSource) excluded.add(options.skipSource);
+  const preferred = options?.preferredSource;
   const preferProgressive = options?.preferProgressive ?? Platform.OS === 'web';
 
   // 1. Local / Offline / Telegram audio file
-  if (track.localFileUri) {
-    return {
-      audioUrl: track.localFileUri,
-      durationSec: track.durationSec,
-      source: 'local',
-    };
-  }
-  if (track.audioUrl && (track.audioUrl.startsWith('file://') || track.audioUrl.startsWith('content://'))) {
-    return {
-      audioUrl: track.audioUrl,
-      durationSec: track.durationSec,
-      source: 'local',
-    };
+  if ((!preferred || preferred === 'local') && !excluded.has('local')) {
+    if (track.localFileUri) {
+      return {
+        audioUrl: track.localFileUri,
+        durationSec: track.durationSec,
+        source: 'local',
+      };
+    }
+    if (track.audioUrl && (track.audioUrl.startsWith('file://') || track.audioUrl.startsWith('content://'))) {
+      return {
+        audioUrl: track.audioUrl,
+        durationSec: track.durationSec,
+        source: 'local',
+      };
+    }
   }
 
   // 2. Podcast RSS full-length episode audio
-  if (track.isPodcast && track.audioUrl && !isShortPreviewUrl(track.audioUrl)) {
+  if (!preferred && track.isPodcast && track.audioUrl && !isShortPreviewUrl(track.audioUrl)) {
     return {
       audioUrl: track.audioUrl,
       durationSec: track.durationSec,
@@ -118,21 +124,23 @@ export async function resolveFullTrackStream(
   }
 
   // 3. Cache check (45 min TTL)
-  const cacheKey = `${track.id}::${preferProgressive ? 'prog' : 'any'}`;
+  const cacheKey = `${track.id}::${preferred || 'auto'}::${preferProgressive ? 'prog' : 'any'}`;
   if (!forceRefresh) {
     const cached = STREAM_CACHE.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now() && cached.resolved.source !== skipSource) {
+    if (cached && cached.expiresAt > Date.now() && !excluded.has(cached.resolved.source)) {
       return cached.resolved;
     }
   }
 
-  // 4. Already-valid full-length direct stream (e.g., Audius stream or freshly resolved non-preview URL)
+  // 4. Already-valid full-length direct stream
   if (
     !forceRefresh &&
+    !preferred &&
     track.audioUrl &&
     !isShortPreviewUrl(track.audioUrl) &&
     !isWebHlsIncompatible(track.audioUrl) &&
-    skipSource !== 'direct'
+    !excluded.has('direct') &&
+    !excluded.has('audius-full')
   ) {
     const direct: ResolvedFullStream = {
       audioUrl: track.audioUrl,
@@ -146,95 +154,129 @@ export async function resolveFullTrackStream(
     return direct;
   }
 
-  // 5. SoundCloud track with live transcoding URL
-  if (track.soundcloudTranscodingUrl && skipSource !== 'soundcloud-v2') {
-    const scUrl = await resolveSoundCloudStreamUrl(track.soundcloudTranscodingUrl);
-    if (scUrl && !isWebHlsIncompatible(scUrl)) {
-      const res: ResolvedFullStream = {
-        audioUrl: scUrl,
-        soundcloudUrl: track.soundcloudUrl,
-        durationSec: track.durationSec,
+  // Helper: SoundCloud v2 direct transcoding or search
+  const trySoundCloud = async (): Promise<ResolvedFullStream | null> => {
+    if (excluded.has('soundcloud-v2')) return null;
+    if (track.soundcloudTranscodingUrl) {
+      const scUrl = await resolveSoundCloudStreamUrl(track.soundcloudTranscodingUrl);
+      if (scUrl && !isWebHlsIncompatible(scUrl)) {
+        return {
+          audioUrl: scUrl,
+          soundcloudUrl: track.soundcloudUrl,
+          durationSec: track.durationSec,
+          source: 'soundcloud-v2',
+        };
+      }
+    }
+    const cleanTitle = track.title.replace(/\(feat\..*?\)|\[.*?\]/gi, '').trim();
+    const baseQuery = `${track.artistName} ${cleanTitle}`.trim();
+    const scBest = await findBestSoundCloudFullStream(baseQuery, preferProgressive);
+    if (scBest?.audioUrl && !isWebHlsIncompatible(scBest.audioUrl)) {
+      return {
+        audioUrl: scBest.audioUrl,
+        soundcloudUrl: scBest.soundcloudUrl,
+        durationSec: scBest.durationSec || track.durationSec,
         source: 'soundcloud-v2',
       };
-      STREAM_CACHE.set(cacheKey, { resolved: res, expiresAt: Date.now() + CACHE_TTL_MS });
-      return res;
+    }
+    return null;
+  };
+
+  // Helper: YouTube Direct Audio (InnerTube ANDROID_VR / IOS -> Piped -> Invidious)
+  const tryYouTube = async (): Promise<ResolvedFullStream | null> => {
+    const skipYtAll = excluded.has('youtube-innertube') && excluded.has('youtube-piped');
+    if (skipYtAll) return null;
+
+    if (track.youtubeId) {
+      const ytStreams = await resolveYouTubeStreamUrls(track.youtubeId);
+      const srcTag: ResolvedFullStream['source'] = ytStreams.source?.startsWith('innertube')
+        ? 'youtube-innertube'
+        : 'youtube-piped';
+      if (
+        ytStreams.audioUrl &&
+        !isShortPreviewUrl(ytStreams.audioUrl) &&
+        !isWebHlsIncompatible(ytStreams.audioUrl) &&
+        !excluded.has(srcTag)
+      ) {
+        return {
+          audioUrl: ytStreams.audioUrl,
+          videoStreamUrl: ytStreams.videoUrl,
+          youtubeId: track.youtubeId,
+          embedUrl: buildYouTubeEmbedUrl(track.youtubeId, true),
+          durationSec: ytStreams.durationSec || track.durationSec,
+          source: srcTag,
+        };
+      }
+    }
+
+    const cleanTitle = track.title.replace(/\(feat\..*?\)|\[.*?\]/gi, '').trim();
+    const baseQuery = `${track.artistName} ${cleanTitle}`.trim();
+    const ytCandidates = await searchYouTubeMusicLive(`${baseQuery} official audio`, 4, 'music_songs');
+    const ranked = [...ytCandidates].sort(
+      (a, b) =>
+        scoreMatch(b.title, b.artistName, cleanTitle, track.artistName) -
+        scoreMatch(a.title, a.artistName, cleanTitle, track.artistName)
+    );
+    for (const cand of ranked.slice(0, 2)) {
+      if (!cand.youtubeId) continue;
+      const resolved = await resolveYouTubeStreamUrls(cand.youtubeId);
+      const srcTag: ResolvedFullStream['source'] = resolved.source?.startsWith('innertube')
+        ? 'youtube-innertube'
+        : 'youtube-piped';
+      if (
+        resolved.audioUrl &&
+        !isShortPreviewUrl(resolved.audioUrl) &&
+        !isWebHlsIncompatible(resolved.audioUrl) &&
+        !excluded.has(srcTag)
+      ) {
+        return {
+          audioUrl: resolved.audioUrl,
+          videoStreamUrl: resolved.videoUrl,
+          youtubeId: cand.youtubeId,
+          embedUrl: buildYouTubeEmbedUrl(cand.youtubeId, true),
+          durationSec: resolved.durationSec || cand.durationSec || track.durationSec,
+          source: srcTag,
+        };
+      }
+    }
+    return null;
+  };
+
+  // Explicit preferred source order (1-Tap Source Switcher in Player)
+  if (preferred === 'soundcloud') {
+    const sc = await trySoundCloud();
+    if (sc) {
+      STREAM_CACHE.set(cacheKey, { resolved: sc, expiresAt: Date.now() + CACHE_TTL_MS });
+      return sc;
+    }
+  } else if (preferred === 'youtube') {
+    const yt = await tryYouTube();
+    if (yt) {
+      STREAM_CACHE.set(cacheKey, { resolved: yt, expiresAt: Date.now() + CACHE_TTL_MS });
+      return yt;
     }
   }
 
-  // 6. Track already has a YouTube videoId -> try direct full audio+video extraction first
-  if (track.youtubeId && skipSource !== 'youtube-innertube' && skipSource !== 'youtube-piped') {
-    const ytStreams = await resolveYouTubeStreamUrls(track.youtubeId);
-    if (ytStreams.audioUrl && !isShortPreviewUrl(ytStreams.audioUrl) && !isWebHlsIncompatible(ytStreams.audioUrl)) {
-      const res: ResolvedFullStream = {
-        audioUrl: ytStreams.audioUrl,
-        videoStreamUrl: ytStreams.videoUrl,
-        youtubeId: track.youtubeId,
-        embedUrl: buildYouTubeEmbedUrl(track.youtubeId, true),
-        durationSec: ytStreams.durationSec || track.durationSec,
-        source: ytStreams.source?.startsWith('innertube') ? 'youtube-innertube' : 'youtube-piped',
-      };
-      STREAM_CACHE.set(cacheKey, { resolved: res, expiresAt: Date.now() + CACHE_TTL_MS });
-      return res;
-    }
-  }
-
-  // 7. Cross-Platform Full-Length Stream Resolution (parallel YouTube + SoundCloud + Audius!)
+  // Automatic parallel waterfall: YouTube Direct Audio -> SoundCloud v2 -> Audius full MP3
   const cleanTitle = track.title.replace(/\(feat\..*?\)|\[.*?\]/gi, '').trim();
   const baseQuery = `${track.artistName} ${cleanTitle}`.trim();
 
-  const [ytSearchRes, scBestRes, audiusRes] = await Promise.allSettled([
-    skipSource !== 'youtube-innertube' && skipSource !== 'youtube-piped'
-      ? (async (): Promise<ResolvedFullStream | null> => {
-          const ytCandidates = await searchYouTubeMusicLive(`${baseQuery} official audio`, 4, 'music_songs');
-          const ranked = [...ytCandidates].sort(
-            (a, b) =>
-              scoreMatch(b.title, b.artistName, cleanTitle, track.artistName) -
-              scoreMatch(a.title, a.artistName, cleanTitle, track.artistName)
-          );
-          for (const cand of ranked.slice(0, 2)) {
-            if (!cand.youtubeId) continue;
-            const resolved = await resolveYouTubeStreamUrls(cand.youtubeId);
-            if (resolved.audioUrl && !isShortPreviewUrl(resolved.audioUrl) && !isWebHlsIncompatible(resolved.audioUrl)) {
-              return {
-                audioUrl: resolved.audioUrl,
-                videoStreamUrl: resolved.videoUrl,
-                youtubeId: cand.youtubeId,
-                embedUrl: buildYouTubeEmbedUrl(cand.youtubeId, true),
-                durationSec: resolved.durationSec || cand.durationSec || track.durationSec,
-                source: resolved.source?.startsWith('innertube') ? 'youtube-innertube' : 'youtube-piped',
-              };
-            }
-          }
-          return null;
-        })()
-      : Promise.resolve(null),
-    skipSource !== 'soundcloud-v2'
-      ? findBestSoundCloudFullStream(baseQuery, preferProgressive)
-      : Promise.resolve(null),
-    skipSource !== 'audius-full'
-      ? searchAudiusFullTracks(baseQuery, 4)
-      : Promise.resolve([]),
+  const [ytRes, scRes, audiusRes] = await Promise.allSettled([
+    tryYouTube(),
+    trySoundCloud(),
+    !excluded.has('audius-full') ? searchAudiusFullTracks(baseQuery, 4) : Promise.resolve([]),
   ]);
 
-  // Priority A: Direct YouTube full audio+video stream
-  if (ytSearchRes.status === 'fulfilled' && ytSearchRes.value) {
-    STREAM_CACHE.set(cacheKey, { resolved: ytSearchRes.value, expiresAt: Date.now() + CACHE_TTL_MS });
-    return ytSearchRes.value;
+  if (ytRes.status === 'fulfilled' && ytRes.value) {
+    STREAM_CACHE.set(cacheKey, { resolved: ytRes.value, expiresAt: Date.now() + CACHE_TTL_MS });
+    return ytRes.value;
   }
 
-  // Priority B: Direct SoundCloud v2 full non-SNIP stream (works great for Persian & global artists!)
-  if (scBestRes.status === 'fulfilled' && scBestRes.value?.audioUrl && !isWebHlsIncompatible(scBestRes.value.audioUrl)) {
-    const res: ResolvedFullStream = {
-      audioUrl: scBestRes.value.audioUrl,
-      soundcloudUrl: scBestRes.value.soundcloudUrl,
-      durationSec: scBestRes.value.durationSec || track.durationSec,
-      source: 'soundcloud-v2',
-    };
-    STREAM_CACHE.set(cacheKey, { resolved: res, expiresAt: Date.now() + CACHE_TTL_MS });
-    return res;
+  if (scRes.status === 'fulfilled' && scRes.value) {
+    STREAM_CACHE.set(cacheKey, { resolved: scRes.value, expiresAt: Date.now() + CACHE_TTL_MS });
+    return scRes.value;
   }
 
-  // Priority C: Audius full-length MP3 stream (100% CORS-safe on Web & native!)
   if (audiusRes.status === 'fulfilled' && audiusRes.value.length > 0) {
     const rankedAudius = [...audiusRes.value].sort(
       (a, b) =>
@@ -253,7 +295,6 @@ export async function resolveFullTrackStream(
     }
   }
 
-  // Never fall back to 30s previewUrl for full playback!
   return null;
 }
 

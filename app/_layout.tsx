@@ -1,14 +1,18 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
+import { View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { FloatingMiniPlayer } from '../src/components/player/FloatingMiniPlayer';
+import { AddToPlaylistModal } from '../src/components/ui/AddToPlaylistModal';
 import { SonixStoreProvider } from '../src/state/SonixStore';
 import { SonixThemeProvider, useSonixTheme } from '../src/theme/ThemeContext';
 
 function RootNavigator() {
   const { palette } = useSonixTheme();
   return (
-    <>
+    <View style={{ flex: 1, backgroundColor: palette.background }}>
       <StatusBar style={palette.isDark ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
@@ -30,18 +34,25 @@ function RootNavigator() {
         <Stack.Screen name="ai-social" options={{ presentation: 'modal' }} />
         <Stack.Screen name="utilities" options={{ presentation: 'modal' }} />
       </Stack>
-    </>
+
+      {/* Global Floating Mini-Player persists over Artist Profile, Search, Library, Podcasts & Home */}
+      <FloatingMiniPlayer />
+      {/* Global Add-to-Playlist picker available from Artist Profile, Player & all tabs */}
+      <AddToPlaylistModal />
+    </View>
   );
 }
 
 export default function RootLayout() {
   return (
-    <SafeAreaProvider>
-      <SonixStoreProvider>
-        <SonixThemeProvider>
-          <RootNavigator />
-        </SonixThemeProvider>
-      </SonixStoreProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <SonixStoreProvider>
+          <SonixThemeProvider>
+            <RootNavigator />
+          </SonixThemeProvider>
+        </SonixStoreProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

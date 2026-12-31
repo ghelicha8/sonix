@@ -2,6 +2,11 @@ import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import type { AudioPlayer, AudioStatus } from 'expo-audio';
 import { Platform } from 'react-native';
 import type { AudioEqState, Track } from '../types';
+import {
+  getTrackPlayerRef,
+  loadAndPlayTrackPlayerTrack,
+  setTrackPlayerRemoteHandlers,
+} from './trackPlayerService';
 
 export const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
@@ -20,18 +25,23 @@ export interface PlaybackStatusEvent {
   isBuffering: boolean;
   didJustFinish: boolean;
   error?: string | null;
+  timedOut?: boolean;
   isPreview?: boolean;
 }
 
 type StatusListener = (event: PlaybackStatusEvent) => void;
 
+const STREAM_LOAD_TIMEOUT_MS = 8000;
+
 /**
  * Dual-Platform Real Audio Engine (100% Real Callbacks — ZERO Fake Timers!):
- * - On Android / iOS: Plays REAL full-length streams (`audio/mp4`, `.m3u8` HLS, MP3, local/Telegram files)
- *   natively via `expo-audio` (ExoPlayer / AVPlayer) with `playbackStatusUpdate` event callbacks!
- * - On Web: Plays REAL full-length audio via HTMLAudioElement + Web Audio API 10-band EQ + AnalyserNode FFT,
- *   binding `waiting`, `playing`, `timeupdate`, `pause`, `ended`, and `error` directly to state.
- * - Preview mode (`playPreviewUrl`) is strictly isolated for 15s Hold-to-Preview ONLY.
+ * - On Android / iOS: Routes ALL playback (Local, Telegram, YouTube direct audio, SoundCloud, Podcasts)
+ *   through `react-native-track-player` for full Android Media Notification, Lock Screen,
+ *   Samsung Now Bar / Dynamic Island, Bluetooth car, and Wear OS controls (with `expo-audio` fallback
+ *   only if TrackPlayer fails to bind).
+ * - Strict 8-second stream buffering watchdog emits `timedOut: true` so `SonixStore` automatically
+ *   fails over to the next stream source and NEVER hangs on `Loading...`!
+ * - On Web: Plays full-length audio via HTMLAudioElement + Web Audio API 10-band EQ + AnalyserNode FFT.
  */
 class SonixAudioEngine {
   private ctx: AudioContext | null = null;
@@ -49,6 +59,12 @@ class SonixAudioEngine {
   private nativePlayer: AudioPlayer | null = null;
   private nativeStatusSub: { remove: () => void } | null = null;
   private nativeConfigured = false;
+  private usingTrackPlayer = false;
+  private tpSubs: Array<{ remove: () => void }> = [];
+  private tpLastPos = 0;
+  private tpLastDur = 0;
+  private loadTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+
   private statusListeners = new Set<StatusListener>();
 
   private currentTrack: Track | null = null;
@@ -78,14 +94,48 @@ class SonixAudioEngine {
     playbackRate: 1.0,
   };
 
+  public setRemoteControlHandlers(handlers: { onNext?: () => void; onPrevious?: () => void }) {
+    setTrackPlayerRemoteHandlers(handlers);
+  }
+
   public subscribeStatus(fn: StatusListener): () => void {
     this.statusListeners.add(fn);
     return () => this.statusListeners.delete(fn);
   }
 
+  private clearLoadWatchdog() {
+    if (this.loadTimeoutTimer) {
+      clearTimeout(this.loadTimeoutTimer);
+      this.loadTimeoutTimer = null;
+    }
+  }
+
+  private armLoadWatchdog(seq: number, fallbackDuration: number, isPreview: boolean) {
+    this.clearLoadWatchdog();
+    this.loadTimeoutTimer = setTimeout(() => {
+      if (this.loadSequence !== seq) return;
+      if (!this.isPlaying && this.isBuffering) {
+        this.stopInternalSources();
+        this.emitStatus({
+          currentTime: 0,
+          duration: fallbackDuration,
+          isPlaying: false,
+          isBuffering: false,
+          didJustFinish: false,
+          timedOut: true,
+          error: 'Stream source timed out (8s). Switching to next mirror...',
+          isPreview,
+        });
+      }
+    }, STREAM_LOAD_TIMEOUT_MS);
+  }
+
   private emitStatus(evt: PlaybackStatusEvent) {
     this.isPlaying = evt.isPlaying;
     this.isBuffering = evt.isBuffering;
+    if (evt.isPlaying || evt.error || evt.didJustFinish) {
+      this.clearLoadWatchdog();
+    }
     this.statusListeners.forEach((fn) => fn(evt));
   }
 
@@ -193,6 +243,12 @@ class SonixAudioEngine {
     if (this.htmlAudio) {
       this.htmlAudio.playbackRate = rate;
     }
+    if (this.usingTrackPlayer) {
+      const mod = getTrackPlayerRef();
+      if (mod?.default) {
+        void mod.default.setRate(rate).catch(() => {});
+      }
+    }
     if (this.nativePlayer) {
       try {
         this.nativePlayer.setPlaybackRate(rate);
@@ -204,9 +260,10 @@ class SonixAudioEngine {
 
   /**
    * Starts playing a resolved full-length stream URL for `track`.
-   * Emits real `isBuffering`, `isPlaying`, `currentTime`, `duration`, `didJustFinish`, and `error` events.
+   * On Android/iOS, routes through `react-native-track-player` for full Notification Shade,
+   * Lock Screen, and Samsung Now Bar controls, with strict 8-second load timeout failover.
    */
-  public startTrack(track: Track, resolvedAudioUrl?: string) {
+  public startTrack(track: Track, resolvedAudioUrl?: string, startPositionSec = 0) {
     this.loadSequence += 1;
     const seq = this.loadSequence;
     this.currentTrack = track;
@@ -229,7 +286,7 @@ class SonixAudioEngine {
     }
 
     this.emitStatus({
-      currentTime: 0,
+      currentTime: startPositionSec,
       duration: track.durationSec || 0,
       isPlaying: false,
       isBuffering: true,
@@ -237,10 +294,12 @@ class SonixAudioEngine {
       error: null,
     });
 
+    this.armLoadWatchdog(seq, track.durationSec || 0, false);
+
     if (Platform.OS === 'web') {
-      this.startWebAudioStream(streamUrl, track.durationSec || 0, seq, false);
+      this.startWebAudioStream(streamUrl, track.durationSec || 0, seq, false, startPositionSec);
     } else {
-      void this.startNativeAudioStream(streamUrl, track.durationSec || 0, seq, false);
+      void this.startNativeTrackPlayerOrFallback(track, streamUrl, track.durationSec || 0, seq, false, startPositionSec);
     }
   }
 
@@ -265,10 +324,12 @@ class SonixAudioEngine {
       isPreview: true,
     });
 
+    this.armLoadWatchdog(seq, maxSec, true);
+
     if (Platform.OS === 'web') {
-      this.startWebAudioStream(url, maxSec, seq, true);
+      this.startWebAudioStream(url, maxSec, seq, true, 0);
     } else {
-      void this.startNativeAudioStream(url, maxSec, seq, true);
+      void this.startExpoAudioFallback(url, maxSec, seq, true, 0);
     }
 
     this.previewStopTimer = setTimeout(() => {
@@ -279,20 +340,162 @@ class SonixAudioEngine {
     }, maxSec * 1000);
   }
 
+  private attachTrackPlayerListeners(fallbackDuration: number, seq: number, isPreview: boolean) {
+    this.detachTrackPlayerListeners();
+    const mod = getTrackPlayerRef();
+    if (!mod?.default) return;
+    const TrackPlayer = mod.default;
+    const { Event, State } = mod;
+
+    const subState = TrackPlayer.addEventListener(Event.PlaybackState, (evt: { state?: string }) => {
+      if (!this.usingTrackPlayer || this.loadSequence !== seq) return;
+      const st = evt?.state;
+      const playing = st === State.Playing;
+      const buffering = st === State.Buffering || st === State.Loading;
+      const ended = st === State.Ended;
+      if (playing) {
+        this.clearLoadWatchdog();
+      }
+      this.emitStatus({
+        currentTime: this.tpLastPos,
+        duration: this.tpLastDur > 0 ? this.tpLastDur : fallbackDuration,
+        isPlaying: playing,
+        isBuffering: buffering,
+        didJustFinish: ended,
+        error: null,
+        isPreview,
+      });
+    });
+
+    const subProgress = TrackPlayer.addEventListener(
+      Event.PlaybackProgressUpdated,
+      (evt: { position?: number; duration?: number }) => {
+        if (!this.usingTrackPlayer || this.loadSequence !== seq) return;
+        const pos = typeof evt?.position === 'number' && Number.isFinite(evt.position) ? evt.position : 0;
+        const dur =
+          typeof evt?.duration === 'number' && Number.isFinite(evt.duration) && evt.duration > 0
+            ? evt.duration
+            : fallbackDuration;
+        this.tpLastPos = pos;
+        this.tpLastDur = dur;
+        this.emitStatus({
+          currentTime: pos,
+          duration: dur,
+          isPlaying: this.isPlaying || pos > 0,
+          isBuffering: false,
+          didJustFinish: false,
+          error: null,
+          isPreview,
+        });
+      }
+    );
+
+    const subEnded = TrackPlayer.addEventListener(Event.PlaybackQueueEnded, () => {
+      if (!this.usingTrackPlayer || this.loadSequence !== seq) return;
+      const dur = this.tpLastDur > 0 ? this.tpLastDur : fallbackDuration;
+      this.emitStatus({
+        currentTime: dur,
+        duration: dur,
+        isPlaying: false,
+        isBuffering: false,
+        didJustFinish: true,
+        error: null,
+        isPreview,
+      });
+    });
+
+    const subError = TrackPlayer.addEventListener(Event.PlaybackError, (evt: { message?: string; code?: string }) => {
+      if (!this.usingTrackPlayer || this.loadSequence !== seq) return;
+      this.emitStatus({
+        currentTime: 0,
+        duration: fallbackDuration,
+        isPlaying: false,
+        isBuffering: false,
+        didJustFinish: false,
+        timedOut: true,
+        error: `Stream error (${evt?.message || evt?.code || 'unreachable'}). Auto-switching source...`,
+        isPreview,
+      });
+    });
+
+    this.tpSubs = [subState, subProgress, subEnded, subError];
+  }
+
+  private detachTrackPlayerListeners() {
+    for (const sub of this.tpSubs) {
+      try {
+        sub.remove();
+      } catch {
+        // ignore
+      }
+    }
+    this.tpSubs = [];
+  }
+
+  private async startNativeTrackPlayerOrFallback(
+    track: Track,
+    url: string,
+    fallbackDuration: number,
+    seq: number,
+    isPreview: boolean,
+    startPositionSec: number
+  ) {
+    try {
+      this.tpLastPos = startPositionSec;
+      this.tpLastDur = fallbackDuration;
+      this.usingTrackPlayer = true;
+      this.attachTrackPlayerListeners(fallbackDuration, seq, isPreview);
+
+      const ok = await loadAndPlayTrackPlayerTrack(track, url, this.getEffectivePlaybackRate());
+      if (this.loadSequence !== seq) return;
+      if (ok) {
+        if (startPositionSec > 1) {
+          const mod = getTrackPlayerRef();
+          if (mod?.default) {
+            void mod.default.seekTo(startPositionSec).catch(() => {});
+          }
+        }
+        return;
+      }
+    } catch {
+      // Fall through gracefully to expo-audio if TrackPlayer cannot bind
+    }
+
+    this.usingTrackPlayer = false;
+    this.detachTrackPlayerListeners();
+    if (this.loadSequence !== seq) return;
+    await this.startExpoAudioFallback(url, fallbackDuration, seq, isPreview, startPositionSec);
+  }
+
   private attachWebAudioListeners(
     audio: HTMLAudioElement,
     fallbackDuration: number,
     seq: number,
     isPreview: boolean,
-    allowNoCorsRetry: boolean
+    allowNoCorsRetry: boolean,
+    startPositionSec: number
   ) {
     const getDur = () =>
       Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : fallbackDuration;
 
+    let seekApplied = startPositionSec <= 1;
+
+    audio.onloadedmetadata = () => {
+      if (this.htmlAudio !== audio || this.loadSequence !== seq) return;
+      if (!seekApplied && startPositionSec > 1) {
+        seekApplied = true;
+        try {
+          audio.currentTime = startPositionSec;
+        } catch {
+          // ignore
+        }
+      }
+    };
+
     audio.onloadstart = () => {
       if (this.htmlAudio !== audio || this.loadSequence !== seq) return;
       this.emitStatus({
-        currentTime: audio.currentTime || 0,
+        currentTime: audio.currentTime || startPositionSec,
         duration: getDur(),
         isPlaying: false,
         isBuffering: true,
@@ -378,7 +581,7 @@ class SonixAudioEngine {
         plain.src = src;
         plain.playbackRate = this.getEffectivePlaybackRate();
         this.htmlAudio = plain;
-        this.attachWebAudioListeners(plain, fallbackDuration, seq, isPreview, false);
+        this.attachWebAudioListeners(plain, fallbackDuration, seq, isPreview, false, startPositionSec);
         void plain.play().catch((err) => {
           if (this.htmlAudio !== plain || this.loadSequence !== seq) return;
           this.emitStatus({
@@ -387,6 +590,7 @@ class SonixAudioEngine {
             isPlaying: false,
             isBuffering: false,
             didJustFinish: false,
+            timedOut: true,
             error: `Stream failed to load (${err instanceof Error ? err.message : 'Network/CORS error'}).`,
             isPreview,
           });
@@ -399,13 +603,20 @@ class SonixAudioEngine {
         isPlaying: false,
         isBuffering: false,
         didJustFinish: false,
+        timedOut: true,
         error: 'Audio stream could not be played. Tap Auto-Heal to switch source.',
         isPreview,
       });
     };
   }
 
-  private startWebAudioStream(url: string, fallbackDuration: number, seq: number, isPreview: boolean) {
+  private startWebAudioStream(
+    url: string,
+    fallbackDuration: number,
+    seq: number,
+    isPreview: boolean,
+    startPositionSec: number
+  ) {
     if (typeof Audio === 'undefined') return;
     const ctx = this.ensureWebContext();
 
@@ -416,7 +627,7 @@ class SonixAudioEngine {
     audio.playbackRate = this.getEffectivePlaybackRate();
     this.htmlAudio = audio;
 
-    this.attachWebAudioListeners(audio, fallbackDuration, seq, isPreview, true);
+    this.attachWebAudioListeners(audio, fallbackDuration, seq, isPreview, true, startPositionSec);
 
     if (ctx && this.masterGain) {
       try {
@@ -429,7 +640,6 @@ class SonixAudioEngine {
 
     audio.play().catch((err) => {
       if (this.htmlAudio !== audio || this.loadSequence !== seq) return;
-      // Retry without crossOrigin if CORS header is missing on stream host
       if (audio.crossOrigin) {
         this.stopInternalSources();
         const fallbackAudio = new Audio();
@@ -437,7 +647,7 @@ class SonixAudioEngine {
         fallbackAudio.src = url;
         fallbackAudio.playbackRate = this.getEffectivePlaybackRate();
         this.htmlAudio = fallbackAudio;
-        this.attachWebAudioListeners(fallbackAudio, fallbackDuration, seq, isPreview, false);
+        this.attachWebAudioListeners(fallbackAudio, fallbackDuration, seq, isPreview, false, startPositionSec);
         void fallbackAudio.play().catch((innerErr) => {
           if (this.htmlAudio !== fallbackAudio || this.loadSequence !== seq) return;
           const isAutoplay =
@@ -448,6 +658,7 @@ class SonixAudioEngine {
             isPlaying: false,
             isBuffering: false,
             didJustFinish: false,
+            timedOut: !isAutoplay,
             error: isAutoplay
               ? 'Tap Play to start audio (browser autoplay protection).'
               : 'Audio stream failed to start. Tap Auto-Heal to switch source.',
@@ -462,6 +673,7 @@ class SonixAudioEngine {
           isPlaying: false,
           isBuffering: false,
           didJustFinish: false,
+          timedOut: !isAutoplay,
           error: isAutoplay
             ? 'Tap Play to start audio (browser autoplay protection).'
             : 'Audio stream failed to start. Tap Auto-Heal to switch source.',
@@ -471,16 +683,31 @@ class SonixAudioEngine {
     });
   }
 
-  private async startNativeAudioStream(url: string, fallbackDuration: number, seq: number, isPreview: boolean) {
+  private async startExpoAudioFallback(
+    url: string,
+    fallbackDuration: number,
+    seq: number,
+    isPreview: boolean,
+    startPositionSec: number
+  ) {
     await this.ensureNativeAudioMode();
     if (this.loadSequence !== seq) return;
 
     try {
       const player = createAudioPlayer({ uri: url }, { updateInterval: 250 });
       this.nativePlayer = player;
+      let soughtInitial = startPositionSec <= 1;
 
       this.nativeStatusSub = player.addListener('playbackStatusUpdate', (status: AudioStatus) => {
         if (this.nativePlayer !== player || this.loadSequence !== seq) return;
+        if (!soughtInitial && status.isLoaded && startPositionSec > 1) {
+          soughtInitial = true;
+          try {
+            void player.seekTo(startPositionSec);
+          } catch {
+            // ignore
+          }
+        }
         const dur =
           typeof status.duration === 'number' && Number.isFinite(status.duration) && status.duration > 0
             ? status.duration
@@ -517,6 +744,7 @@ class SonixAudioEngine {
         isPlaying: false,
         isBuffering: false,
         didJustFinish: false,
+        timedOut: true,
         error: `Native audio failed: ${err instanceof Error ? err.message : 'Stream unreachable'}`,
         isPreview,
       });
@@ -524,6 +752,7 @@ class SonixAudioEngine {
   }
 
   public pause() {
+    this.clearLoadWatchdog();
     this.isPlaying = false;
     this.isBuffering = false;
     if (this.previewStopTimer) {
@@ -535,6 +764,12 @@ class SonixAudioEngine {
         this.htmlAudio.pause();
       } catch {
         // ignore
+      }
+    }
+    if (this.usingTrackPlayer) {
+      const mod = getTrackPlayerRef();
+      if (mod?.default) {
+        void mod.default.pause().catch(() => {});
       }
     }
     if (this.nativePlayer) {
@@ -572,6 +807,14 @@ class SonixAudioEngine {
         });
         return;
       }
+    } else if (this.usingTrackPlayer) {
+      const mod = getTrackPlayerRef();
+      if (mod?.default) {
+        void mod.default.play().catch(() => {
+          if (this.currentTrack) this.startTrack(this.currentTrack);
+        });
+        return;
+      }
     } else if (this.nativePlayer) {
       try {
         this.nativePlayer.play();
@@ -585,6 +828,7 @@ class SonixAudioEngine {
 
   public stop() {
     this.loadSequence += 1;
+    this.clearLoadWatchdog();
     this.stopInternalSources();
     this.emitStatus({
       currentTime: 0,
@@ -605,6 +849,13 @@ class SonixAudioEngine {
         // ignore
       }
     }
+    if (this.usingTrackPlayer) {
+      this.tpLastPos = safeSec;
+      const mod = getTrackPlayerRef();
+      if (mod?.default) {
+        void mod.default.seekTo(safeSec).catch(() => {});
+      }
+    }
     if (this.nativePlayer) {
       try {
         void this.nativePlayer.seekTo(safeSec);
@@ -622,6 +873,12 @@ class SonixAudioEngine {
           Number.isFinite(this.htmlAudio.duration) && this.htmlAudio.duration > 0
             ? this.htmlAudio.duration
             : this.currentTrack?.durationSec || 0,
+      };
+    }
+    if (this.usingTrackPlayer) {
+      return {
+        currentTime: this.tpLastPos,
+        duration: this.tpLastDur > 0 ? this.tpLastDur : this.currentTrack?.durationSec || 0,
       };
     }
     if (this.nativePlayer && typeof this.nativePlayer.currentTime === 'number') {
@@ -645,6 +902,7 @@ class SonixAudioEngine {
   }
 
   private stopInternalSources() {
+    this.clearLoadWatchdog();
     if (this.previewStopTimer) {
       clearTimeout(this.previewStopTimer);
       this.previewStopTimer = null;
@@ -652,6 +910,7 @@ class SonixAudioEngine {
     if (this.htmlAudio) {
       try {
         this.htmlAudio.pause();
+        this.htmlAudio.onloadedmetadata = null;
         this.htmlAudio.onloadstart = null;
         this.htmlAudio.onwaiting = null;
         this.htmlAudio.onplaying = null;
@@ -672,6 +931,14 @@ class SonixAudioEngine {
         // ignore
       }
       this.mediaSource = null;
+    }
+    if (this.usingTrackPlayer) {
+      this.detachTrackPlayerListeners();
+      const mod = getTrackPlayerRef();
+      if (mod?.default) {
+        void mod.default.pause().catch(() => {});
+      }
+      this.usingTrackPlayer = false;
     }
     if (this.nativeStatusSub) {
       try {

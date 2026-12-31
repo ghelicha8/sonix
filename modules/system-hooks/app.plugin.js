@@ -19,6 +19,11 @@ subprojects { sub ->
       sub.android.defaultConfig.externalNativeBuild.cmake.arguments "-DCMAKE_PROJECT_INCLUDE=\${compatFile.absolutePath}"
     }
   }
+  sub.tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+    compilerOptions {
+      jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+  }
 }
 `;
 
@@ -55,6 +60,61 @@ module.exports = function withSystemHooks(config) {
       if (fs.existsSync(srcKeystore)) {
         fs.copyFileSync(srcKeystore, dstKeystore);
       }
+
+      // Patch react-native-track-player@4.1.2 for RN 0.88 Bridgeless + Kotlin 2 + Android 14-16 FGS type
+      const tpRoot = path.join(projectRoot, 'node_modules', 'react-native-track-player', 'android');
+      const tpModuleKt = path.join(
+        tpRoot,
+        'src',
+        'main',
+        'java',
+        'com',
+        'doublesymmetry',
+        'trackplayer',
+        'module',
+        'MusicModule.kt'
+      );
+      if (fs.existsSync(tpModuleKt)) {
+        let src = fs.readFileSync(tpModuleKt, 'utf8');
+        src = src.replace(
+          'Arguments.fromBundle(musicService.tracks[index].originalItem)',
+          'Arguments.fromBundle(musicService.tracks[index].originalItem ?: Bundle())'
+        );
+        src = src.replace(
+          'musicService.tracks[musicService.getCurrentTrackIndex()].originalItem',
+          'musicService.tracks[musicService.getCurrentTrackIndex()].originalItem ?: Bundle()'
+        );
+        fs.writeFileSync(tpModuleKt, src, 'utf8');
+      }
+
+      const tpServiceKt = path.join(
+        tpRoot,
+        'src',
+        'main',
+        'java',
+        'com',
+        'doublesymmetry',
+        'trackplayer',
+        'service',
+        'MusicService.kt'
+      );
+      if (fs.existsSync(tpServiceKt)) {
+        let src = fs.readFileSync(tpServiceKt, 'utf8');
+        src = src.replace(/reactNativeHost\.reactInstanceManager\.currentReactContext/g, 'reactContext');
+        src = src.replace(
+          'startForeground(EMPTY_NOTIFICATION_ID, notification)',
+          'if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { startForeground(EMPTY_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) } else { startForeground(EMPTY_NOTIFICATION_ID, notification) }'
+        );
+        fs.writeFileSync(tpServiceKt, src, 'utf8');
+      }
+
+      const tpGradle = path.join(tpRoot, 'build.gradle');
+      if (fs.existsSync(tpGradle)) {
+        let src = fs.readFileSync(tpGradle, 'utf8');
+        src = src.replace(/JavaVersion\.VERSION_1_8/g, 'JavaVersion.VERSION_17');
+        fs.writeFileSync(tpGradle, src, 'utf8');
+      }
+
       return mod;
     },
   ]);
@@ -86,19 +146,28 @@ module.exports = function withSystemHooks(config) {
     return mod;
   });
 
-  // 3. Configure AndroidManifest.xml: REQUEST_INSTALL_PACKAGES, FileProvider, Telegram/WhatsApp audio/* intent-filters
+  // 3. Configure AndroidManifest.xml: REQUEST_INSTALL_PACKAGES, READ_EXTERNAL_STORAGE maxSdkVersion=32, FileProvider, Telegram/WhatsApp audio/* intent-filters
   config = withAndroidManifest(config, (mod) => {
     const manifest = mod.modResults.manifest;
     const app = manifest.application?.[0];
     if (!app) return mod;
 
     manifest['uses-permission'] = manifest['uses-permission'] || [];
-    const addPerm = (name) => {
-      if (!manifest['uses-permission'].some((p) => p.$?.['android:name'] === name)) {
-        manifest['uses-permission'].push({ $: { 'android:name': name } });
+    const addPerm = (name, extraAttrs = {}) => {
+      const existing = manifest['uses-permission'].find((p) => p.$?.['android:name'] === name);
+      if (existing) {
+        Object.assign(existing.$, extraAttrs);
+      } else {
+        manifest['uses-permission'].push({ $: { 'android:name': name, ...extraAttrs } });
       }
     };
     addPerm('android.permission.REQUEST_INSTALL_PACKAGES');
+    addPerm('android.permission.READ_MEDIA_AUDIO');
+    addPerm('android.permission.READ_EXTERNAL_STORAGE', { 'android:maxSdkVersion': '32' });
+    addPerm('android.permission.POST_NOTIFICATIONS');
+    addPerm('android.permission.FOREGROUND_SERVICE');
+    addPerm('android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK');
+    addPerm('android.permission.FOREGROUND_SERVICE_SPECIAL_USE');
 
     manifest['uses-feature'] = manifest['uses-feature'] || [];
     const addFeature = (name) => {

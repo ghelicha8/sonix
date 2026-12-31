@@ -38,10 +38,10 @@ export function SonixThemeProvider({ children }: { children: React.ReactNode }) 
   const systemDark = systemScheme !== 'light';
 
   const [coverColors, setCoverColors] = useState<[string, string, string]>(
-    currentTrack?.coverColors ?? ['#0284C7', '#38BDF8', '#A855F7']
+    ['#1E293B', '#38BDF8', '#818CF8']
   );
 
-  // Extract live dominant/vibrant/accent colors whenever track changes
+  // Extract REAL dominant, vibrant, and muted pixels whenever active track artwork changes
   useEffect(() => {
     if (!currentTrack) return;
     let active = true;
@@ -51,7 +51,7 @@ export function SonixThemeProvider({ children }: { children: React.ReactNode }) 
     return () => {
       active = false;
     };
-  }, [currentTrack]);
+  }, [currentTrack?.id, currentTrack?.coverImage]);
 
   const formFactor = useAndroidFormFactor({
     batterySaver: settings.batterySaverMode,
@@ -147,15 +147,15 @@ export function SonixThemeProvider({ children }: { children: React.ReactNode }) 
       document.body.style.transition =
         settings.batterySaverMode || effects.animationIntensity === 'off'
           ? 'none'
-          : 'background-color 380ms cubic-bezier(0.22, 1, 0.36, 1), color 280ms ease';
+          : 'background-color 450ms cubic-bezier(0.22, 1, 0.36, 1), color 320ms ease';
     }
   }, [isRTL, palette, settings.batterySaverMode, effects.animationIntensity]);
 
   const morphTransitionCss = useMemo<Record<string, string>>(() => {
     const css: Record<string, string> = {};
     if (Platform.OS === 'web' && !settings.batterySaverMode && effects.animationIntensity !== 'off') {
-      const dur = effects.animationIntensity === 'subtle' ? '220ms' : '380ms';
-      css.transition = `background-color ${dur} cubic-bezier(0.22, 1, 0.36, 1), border-color 300ms ease, box-shadow ${dur} ease, color 260ms ease, border-radius 280ms ease, transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1)`;
+      const dur = effects.animationIntensity === 'subtle' ? '260ms' : '450ms';
+      css.transition = `background-color ${dur} cubic-bezier(0.22, 1, 0.36, 1), border-color 350ms ease, box-shadow ${dur} ease, color 300ms ease, border-radius 300ms ease, transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1)`;
     }
     return css;
   }, [settings.batterySaverMode, effects.animationIntensity]);

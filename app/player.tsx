@@ -75,6 +75,7 @@ export default function PlayerScreen() {
     toggleShuffle,
     cycleRepeatMode,
     playTrack,
+    switchCurrentTrackSource,
     autoHealCurrentTrack,
     togglePlayPause,
     nextTrack,
@@ -92,14 +93,7 @@ export default function PlayerScreen() {
   } = useSonixStore();
   const { palette } = useSonixTheme();
 
-  const hasVideoOption = Boolean(
-    currentTrack &&
-      (currentTrack.videoStreamUrl ||
-        currentTrack.youtubeId ||
-        currentTrack.embedUrl ||
-        currentTrack.soundcloudUrl ||
-        currentTrack.spotifyId)
-  );
+  const hasVideoOption = Boolean(currentTrack && !currentTrack.isPodcast);
   // ALWAYS default to Audio Mode — Video / Live is strictly opt-in!
   const [mode, setMode] = useState<'audio' | 'video'>('audio');
   const [pipActive, setPipActive] = useState(false);
@@ -177,6 +171,13 @@ export default function PlayerScreen() {
     : currentTrack.localFileUri
       ? 'LOCAL OFFLINE'
       : 'FULL STREAM';
+
+  const activeSourceKey: 'youtube' | 'soundcloud' | 'local' =
+    resolvedStreamSource === 'local' || Boolean(currentTrack.localFileUri)
+      ? 'local'
+      : resolvedStreamSource === 'soundcloud-v2'
+        ? 'soundcloud'
+        : 'youtube';
 
   const handleShare = async () => {
     const shareText = `Listening to "${currentTrack.title}" by ${currentTrack.artistName} on Sonix ${
@@ -258,6 +259,49 @@ export default function PlayerScreen() {
           </SonixCard>
         )}
 
+        {/* Smart 1-Tap Cross-Platform Source Switcher (preserves current timestamp!) */}
+        {!currentTrack.isPodcast && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <Text style={{ color: palette.textMuted, fontSize: 10.5, fontWeight: '800' }}>Source:</Text>
+            {(
+              [
+                { key: 'youtube', label: 'YouTube' },
+                { key: 'soundcloud', label: 'SoundCloud' },
+                ...(currentTrack.localFileUri ? [{ key: 'local', label: 'Local' }] : []),
+              ] as Array<{ key: 'youtube' | 'soundcloud' | 'local'; label: string }>
+            ).map((src) => {
+              const selected = activeSourceKey === src.key;
+              return (
+                <AnimatedPressable
+                  key={src.key}
+                  onPress={() => {
+                    showToast(`Switching stream to ${src.label} at ${fmt(positionSec)}...`);
+                    void switchCurrentTrackSource(src.key);
+                  }}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: selected ? palette.primary : palette.border,
+                    backgroundColor: selected ? palette.primary : palette.surfaceElevated,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '800',
+                      color: selected ? palette.textOnPrimary : palette.text,
+                    }}
+                  >
+                    {src.label}
+                  </Text>
+                </AnimatedPressable>
+              );
+            })}
+          </View>
+        )}
+
         {/* Honest Playback Error + 1-Tap Auto-Heal Banner (ZERO silent fake ticking!) */}
         {playbackError && (
           <SonixCard elevated style={{ borderColor: palette.danger, gap: 8 }}>
@@ -319,19 +363,20 @@ export default function PlayerScreen() {
           </AnimatedPressable>
         </View>
 
-        {/* Centerpiece: High-Res Album Art OR Zero-Error-153 Direct Video / Verified Embed */}
+        {/* Centerpiece: High-Res Album Art OR Direct Native Video (Zero Error 152-4!) */}
         {mode === 'video' && hasVideoOption ? (
           <SonixCard elevated style={{ padding: 8 }}>
             <EmbeddedPlatformPlayer
               track={currentTrack}
               autoplay={isPlaying}
               aspectMode={cinemaAspect}
+              pipEnabled={pipActive}
               height={cinemaAspect === '21:9' ? 175 : cinemaAspect === 'fill' ? 275 : 228}
               onFallbackAudioMode={() => setMode('audio')}
             />
             <View style={[styles.rowBetween, { marginTop: 10, gap: 6, flexWrap: 'wrap' }]}>
               <Text style={{ color: palette.textMuted, fontSize: 11, flex: 1 }} numberOfLines={1}>
-                {currentTrack.videoStreamUrl ? 'Direct MP4 Stream' : 'Verified Official Embed'} • {settings.pipDataSaverQuality}
+                Direct Native HD Video • {settings.pipDataSaverQuality}
               </Text>
               {(['16:9', '21:9', 'fill'] as const).map((ratio) => (
                 <SonixButton
@@ -346,7 +391,10 @@ export default function PlayerScreen() {
                 label={pipActive ? 'PiP ON' : 'PiP'}
                 active={pipActive}
                 compact
-                onPress={() => setPipActive((p) => !p)}
+                onPress={() => {
+                  setPipActive((p) => !p);
+                  showToast(!pipActive ? 'Android PiP armed — minimize app to float video.' : 'PiP disabled.');
+                }}
               />
             </View>
           </SonixCard>
@@ -480,7 +528,9 @@ export default function PlayerScreen() {
             accessibilityLabel="Play Pause"
           >
             {isBuffering ? (
-              <ActivityIndicator size="small" color={palette.textOnPrimary} />
+              <View style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}>
+                <ActivityIndicator size="small" color="#0F172A" />
+              </View>
             ) : (
               <PlayPauseIcon playing={isPlaying} size={28} color={palette.textOnPrimary} />
             )}

@@ -5,7 +5,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Sonix',
   slug: 'sonix',
   scheme: 'sonix',
-  version: '2.3.0',
+  version: '2.3.1',
   orientation: 'default',
   userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
@@ -15,7 +15,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: 'com.sonix.godmode',
-    versionCode: 4,
+    versionCode: 5,
     predictiveBackGestureEnabled: true,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
@@ -29,6 +29,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'CHANGE_WIFI_MULTICAST_STATE',
       'FOREGROUND_SERVICE',
       'FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+      'FOREGROUND_SERVICE_SPECIAL_USE',
       'READ_MEDIA_AUDIO',
       'READ_EXTERNAL_STORAGE',
       'WRITE_EXTERNAL_STORAGE',
@@ -37,6 +38,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'MODIFY_AUDIO_SETTINGS',
       'RECORD_AUDIO',
       'POST_NOTIFICATIONS',
+      'ACCESS_COARSE_LOCATION',
     ],
   },
   web: {
@@ -50,6 +52,27 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-sqlite',
     'expo-sharing',
     'expo-web-browser',
+    'expo-notifications',
+    [
+      'expo-location',
+      {
+        locationWhenInUsePermission:
+          'Allow Sonix to detect your country for location-first search ranking and regional AI Mixes.',
+      },
+    ],
+    [
+      'expo-image-picker',
+      {
+        photosPermission: 'Allow Sonix to pick custom playlist cover images.',
+      },
+    ],
+    [
+      'react-native-video',
+      {
+        enableAndroidPictureInPicture: true,
+        enableNotificationControls: false,
+      },
+    ],
     [
       'expo-media-library',
       {
@@ -69,7 +92,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     typedRoutes: true,
   },
   extra: {
-    edition: 'Sonix • Real v2.1.0',
+    edition: 'Sonix • Real v2.3.1',
     androidMinSdk: 24,
     androidTargetSdk: 36,
   },

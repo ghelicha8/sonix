@@ -1,9 +1,11 @@
 import type { NoteShieldNode } from '../../types';
+import { nativeNoteShield } from './singBoxConfigBuilder';
 
 export const PRIMARY_GITHUB_REPO = {
   owner: 'amirmahdi73',
   repo: 'proxy-migration',
   branch: 'main',
+  url: 'https://github.com/amirmahdi73/proxy-migration',
 };
 
 export const VERIFIED_FALLBACK_SUBSCRIPTIONS = [
@@ -21,6 +23,9 @@ export const VERIFIED_FALLBACK_SUBSCRIPTIONS = [
 
 const SUPPORTED_URI_REGEX =
   /^(vless|vmess|trojan|ss|hy2|hysteria2|wireguard|socks5|http|https:\/\/t\.me\/proxy|tg:\/\/proxy)/i;
+
+const INLINE_URI_EXTRACT_REGEX =
+  /(?:vless|vmess|trojan|ss|hy2|hysteria2|wireguard|socks5|http):\/\/[^\s"'<>]+|tg:\/\/proxy\?[^\s"'<>]+|https:\/\/t\.me\/proxy\?[^\s"'<>]+/gi;
 
 /**
  * Pure deterministic FIPS 180-4 SHA-256 implementation working identically across Web, Android, and Node.
@@ -115,9 +120,10 @@ export function sha256HexSync(input: string): string {
 function decodeBase64Safe(raw: string): string | null {
   try {
     const clean = raw.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
-    if (clean.length < 16 || /[^A-Za-z0-9+/=]/.test(clean)) return null;
-    if (typeof atob === 'function') return atob(clean);
-    if (typeof Buffer !== 'undefined') return Buffer.from(clean, 'base64').toString('utf8');
+    if (clean.length < 12 || /[^A-Za-z0-9+/=]/.test(clean)) return null;
+    const padded = clean.length % 4 === 0 ? clean : clean + '='.repeat(4 - (clean.length % 4));
+    if (typeof atob === 'function') return atob(padded);
+    if (typeof Buffer !== 'undefined') return Buffer.from(padded, 'base64').toString('utf8');
   } catch {
     return null;
   }
@@ -146,17 +152,51 @@ function detectProtocol(uri: string): NoteShieldNode['protocol'] {
   return 'WireGuard';
 }
 
+/**
+ * Extracts ALL valid proxy URIs from raw single/multi-line text, mixed pasted messages, OR Base64 subscriptions.
+ */
 export function extractLinesFromSubscriptionText(text: string): string[] {
   const trimmed = text.trim();
   if (!trimmed) return [];
-  if (/(vless|vmess|trojan|ss|hy2|hysteria2|wireguard|socks5|http|tg):\/\//i.test(trimmed) || trimmed.includes('t.me/proxy')) {
-    return trimmed.split(/\r?\n/);
+
+  const directMatches = trimmed.match(INLINE_URI_EXTRACT_REGEX);
+  if (directMatches && directMatches.length > 0) {
+    return directMatches;
   }
+
   const decoded = decodeBase64Safe(trimmed);
-  if (decoded && /(vless|vmess|trojan|ss|hy2|hysteria2|wireguard|socks5|http|tg):\/\//i.test(decoded)) {
-    return decoded.split(/\r?\n/);
+  if (decoded) {
+    const decodedMatches = decoded.match(INLINE_URI_EXTRACT_REGEX);
+    if (decodedMatches && decodedMatches.length > 0) {
+      return decodedMatches;
+    }
+    return decoded.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   }
-  return trimmed.split(/\r?\n/);
+
+  return trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+}
+
+/**
+ * Fetches a remote `https://` Subscription URL and extracts all proxy lines (auto-decoding Base64).
+ */
+export async function fetchSubscriptionUrlLines(subUrl: string): Promise<string[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(subUrl.trim(), {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'v2rayNG/1.8.23',
+      },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const txt = await res.text();
+    return extractLinesFromSubscriptionText(txt);
+  } catch {
+    clearTimeout(timer);
+    return [];
+  }
 }
 
 export function parseAndDeduplicateUris(
@@ -192,11 +232,36 @@ export function parseAndDeduplicateUris(
       if (decoded) {
         try {
           const obj = JSON.parse(decoded) as { add?: string; port?: string | number; ps?: string };
-          if (obj.add) host = obj.add;
+          if (obj.add) host = String(obj.add).trim();
           if (obj.port) port = Number(obj.port) || 443;
-          if (obj.ps) remark = sanitizeLabel(obj.ps);
+          if (obj.ps) remark = sanitizeLabel(String(obj.ps));
         } catch {
           // ignore malformed vmess JSON
+        }
+      }
+    } else if (protocol === 'Shadowsocks') {
+      const hashTagIdx = clean.indexOf('#');
+      if (hashTagIdx >= 0) {
+        try {
+          remark = sanitizeLabel(decodeURIComponent(clean.slice(hashTagIdx + 1)));
+        } catch {
+          remark = sanitizeLabel(clean.slice(hashTagIdx + 1));
+        }
+      }
+      const withoutHash = (hashTagIdx >= 0 ? clean.slice(0, hashTagIdx) : clean).replace(/^ss:\/\//i, '').split('?')[0];
+      if (withoutHash.includes('@')) {
+        const afterAt = withoutHash.split('@')[1] || '';
+        const hp = afterAt.match(/^(\[[^\]]+\]|[^:/?#]+)(?::(\d+))?/);
+        if (hp?.[1]) {
+          host = hp[1].replace(/^\[|\]$/g, '');
+          port = hp[2] ? parseInt(hp[2], 10) : 443;
+        }
+      } else {
+        const decoded = decodeBase64Safe(withoutHash);
+        const hp = decoded?.match(/@(\[[^\]]+\]|[^:/?#]+)(?::(\d+))?/);
+        if (hp?.[1]) {
+          host = hp[1].replace(/^\[|\]$/g, '');
+          port = hp[2] ? parseInt(hp[2], 10) : 443;
         }
       }
     } else if (protocol === 'MTProto') {
@@ -219,7 +284,7 @@ export function parseAndDeduplicateUris(
         withoutHash.match(/@(\[[^\]]+\]|[^:/?#]+)(?::(\d+))?/) ??
         withoutHash.match(/:\/\/(\[[^\]]+\]|[^:/?#]+)(?::(\d+))?/);
       if (hostMatch?.[1]) {
-        host = hostMatch[1];
+        host = hostMatch[1].replace(/^\[|\]$/g, '');
         port = hostMatch[2] ? parseInt(hostMatch[2], 10) : 443;
       }
     }
@@ -255,75 +320,98 @@ export interface NoteShieldFetchResult {
   duplicatesRemoved: number;
   sourceMode: 'live-github' | 'offline-empty';
   fetchedFiles: string[];
+  primaryRepoReachable: boolean;
   lastSyncedAt: string;
   measuredRttMs: number;
 }
 
 /**
- * Inspects `https://api.github.com/repos/amirmahdi73/proxy-migration/contents` (and recursive git tree fallback),
- * fetching all proxy config files via `raw.githubusercontent.com/amirmahdi73/proxy-migration/main/{path}`.
+ * Primary Source #1: `https://github.com/amirmahdi73/proxy-migration`
+ * Queries GitHub Contents API, recursive git tree across `main` / `master`, and common raw file paths.
  */
 async function fetchFromPrimaryProxyMigrationRepo(): Promise<{
   lines: string[];
   files: string[];
   rttMs: number;
+  reachable: boolean;
 }> {
-  const { owner, repo, branch } = PRIMARY_GITHUB_REPO;
+  const { owner, repo } = PRIMARY_GITHUB_REPO;
   const start = Date.now();
-  const rawPaths: string[] = [];
+  const rawPaths: Array<{ branch: string; path: string }> = [];
+  let reachable = false;
 
-  try {
-    const c1 = new AbortController();
-    const t1 = setTimeout(() => c1.abort(), 4500);
-    const contentsRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents`, {
-      signal: c1.signal,
-      headers: { Accept: 'application/vnd.github+json' },
-    });
-    clearTimeout(t1);
-
-    if (contentsRes.ok) {
-      const entries = (await contentsRes.json()) as Array<{ type?: string; path?: string; download_url?: string }>;
-      for (const item of entries) {
-        if (item.type === 'file' && item.path && /\.(txt|conf|sub|cfg|yaml|json)$/i.test(item.path)) {
-          rawPaths.push(item.path);
+  for (const branch of ['main', 'master']) {
+    try {
+      const c1 = new AbortController();
+      const t1 = setTimeout(() => c1.abort(), 4000);
+      const contentsRes = await fetch(
+        `https://api.github.com/repos/${owner}/${repo}/contents?ref=${branch}`,
+        {
+          signal: c1.signal,
+          headers: { Accept: 'application/vnd.github+json' },
         }
-      }
-    }
-
-    // Fallback to recursive git tree API if top-level had folders or non-standard names
-    if (rawPaths.length === 0 && contentsRes.status !== 404) {
-      const c2 = new AbortController();
-      const t2 = setTimeout(() => c2.abort(), 4500);
-      const treeRes = await fetch(
-        `https://api.github.com/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`,
-        { signal: c2.signal, headers: { Accept: 'application/vnd.github+json' } }
       );
-      clearTimeout(t2);
-      if (treeRes.ok) {
-        const treeJson = (await treeRes.json()) as { tree?: Array<{ type?: string; path?: string }> };
-        for (const node of treeJson.tree || []) {
-          if (node.type === 'blob' && node.path && !/readme|license|\.md$/i.test(node.path)) {
-            rawPaths.push(node.path);
+      clearTimeout(t1);
+
+      if (contentsRes.ok) {
+        reachable = true;
+        const entries = (await contentsRes.json()) as Array<{ type?: string; path?: string }>;
+        for (const item of entries) {
+          if (item.type === 'file' && item.path && /\.(txt|conf|sub|cfg|yaml|json|md)$/i.test(item.path)) {
+            rawPaths.push({ branch, path: item.path });
           }
         }
+        if (rawPaths.length > 0) break;
       }
+
+      if (contentsRes.status !== 404) {
+        const c2 = new AbortController();
+        const t2 = setTimeout(() => c2.abort(), 4000);
+        const treeRes = await fetch(
+          `https://api.github.com/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`,
+          { signal: c2.signal, headers: { Accept: 'application/vnd.github+json' } }
+        );
+        clearTimeout(t2);
+        if (treeRes.ok) {
+          reachable = true;
+          const treeJson = (await treeRes.json()) as { tree?: Array<{ type?: string; path?: string }> };
+          for (const node of treeJson.tree || []) {
+            if (node.type === 'blob' && node.path && !/license/i.test(node.path)) {
+              rawPaths.push({ branch, path: node.path });
+            }
+          }
+          if (rawPaths.length > 0) break;
+        }
+      }
+    } catch {
+      // continue to raw path probe
     }
-  } catch {
-    return { lines: [], files: [], rttMs: 0 };
   }
 
-  if (rawPaths.length === 0) return { lines: [], files: [], rttMs: 0 };
+  // Direct raw fallback paths on amirmahdi73/proxy-migration in case GitHub API is rate-limited
+  if (rawPaths.length === 0) {
+    const candidateFiles = ['sub.txt', 'all.txt', 'configs.txt', 'vless.txt', 'proxies.txt'];
+    await Promise.allSettled(
+      candidateFiles.map(async (file) => {
+        const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/main/${file}`;
+        const lines = await fetchSubscriptionUrlLines(rawUrl);
+        if (lines.length > 0) {
+          reachable = true;
+          rawPaths.push({ branch: 'main', path: file });
+        }
+      })
+    );
+  }
+
+  if (rawPaths.length === 0) return { lines: [], files: [], rttMs: 0, reachable };
 
   const lines: string[] = [];
   const files: string[] = [];
   await Promise.allSettled(
-    rawPaths.slice(0, 8).map(async (filePath) => {
+    rawPaths.slice(0, 8).map(async ({ branch, path: filePath }) => {
       try {
         const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${filePath}`;
-        const res = await fetch(rawUrl);
-        if (!res.ok) return;
-        const txt = await res.text();
-        const extracted = extractLinesFromSubscriptionText(txt);
+        const extracted = await fetchSubscriptionUrlLines(rawUrl);
         if (extracted.length > 0) {
           files.push(`${owner}/${repo}/${filePath}`);
           lines.push(...extracted.slice(0, 200));
@@ -334,24 +422,31 @@ async function fetchFromPrimaryProxyMigrationRepo(): Promise<{
     })
   );
 
-  return { lines, files, rttMs: Math.max(12, Date.now() - start) };
+  return { lines, files, rttMs: Math.max(12, Date.now() - start), reachable };
 }
 
 /**
- * Measures real live HTTP reachability/latency to a relay host or upstream endpoint.
+ * Measures real live latency to a relay host:
+ * - On Android: uses native TCP socket handshake (`nativeNoteShield.measureTcpPing`)!
+ * - On Web: uses real HTTP fetch timing (never fabricated!).
  */
-async function measureRealEndpointRtt(url: string, timeoutMs = 2800): Promise<number | null> {
+async function measureRealHostRtt(host: string, port: number, timeoutMs = 2400): Promise<number | null> {
+  const nativeMs = await nativeNoteShield.measureTcpPing(host, port, timeoutMs);
+  if (nativeMs !== null) {
+    return nativeMs > 0 ? nativeMs : null;
+  }
+
+  const scheme = port === 443 || port === 8443 ? 'https' : 'http';
   const start = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    await fetch(url, { method: 'HEAD', mode: 'no-cors', signal: controller.signal });
+    await fetch(`${scheme}://${host}:${port}`, { method: 'HEAD', mode: 'no-cors', signal: controller.signal });
     clearTimeout(timer);
     return Math.max(12, Date.now() - start);
   } catch {
     clearTimeout(timer);
     const elapsed = Date.now() - start;
-    // On native TCP/TLS handshake failure (e.g. non-HTTP VLESS port) a fast RST/TLS reject proves host reachability!
     if (elapsed < timeoutMs - 250 && elapsed >= 12) {
       return elapsed;
     }
@@ -361,22 +456,23 @@ async function measureRealEndpointRtt(url: string, timeoutMs = 2800): Promise<nu
 
 /**
  * Real Live GitHub Proxy Fetcher:
- * 1) Queries `amirmahdi73/proxy-migration` (contents + recursive git tree).
+ * 1) Queries Primary Source #1 `https://github.com/amirmahdi73/proxy-migration`.
  * 2) Queries optional custom user subscription URL.
- * 3) Automatically fails over to verified live GitHub proxy repositories (`barry-far/V2ray-Config`, `mahdibland/V2RayAggregator`) when primary returns 404.
- * ZERO fake static 48ms proxy arrays!
+ * 3) Automatically fails over to verified live GitHub proxy repositories when primary returns 404/empty.
  */
 export async function fetchLiveNoteShieldNodes(customSubUrl?: string): Promise<NoteShieldFetchResult> {
   const fetchedFiles: string[] = [];
   const collectedLines: string[] = [];
   let measuredRttMs = 0;
 
-  // 1. Primary repo (`amirmahdi73/proxy-migration`)
+  // 1. Primary Source #1: https://github.com/amirmahdi73/proxy-migration
   const primary = await fetchFromPrimaryProxyMigrationRepo();
   if (primary.lines.length > 0) {
     fetchedFiles.push(...primary.files);
     collectedLines.push(...primary.lines);
     measuredRttMs = primary.rttMs;
+  } else {
+    fetchedFiles.push('amirmahdi73/proxy-migration (Primary #1 • failover active)');
   }
 
   // 2. Custom user subscription + verified live GitHub failover feeds
@@ -390,22 +486,12 @@ export async function fetchLiveNoteShieldNodes(customSubUrl?: string): Promise<N
   await Promise.allSettled(
     sources.map(async (src) => {
       const start = Date.now();
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 6000);
-      try {
-        const res = await fetch(src.url, { signal: controller.signal });
-        clearTimeout(timeout);
-        if (!res.ok) return;
+      const lines = await fetchSubscriptionUrlLines(src.url);
+      if (lines.length > 0) {
         const rtt = Math.max(12, Date.now() - start);
         if (measuredRttMs === 0 || rtt < measuredRttMs) measuredRttMs = rtt;
-        const text = await res.text();
-        const lines = extractLinesFromSubscriptionText(text);
-        if (lines.length > 0) {
-          fetchedFiles.push(src.label);
-          collectedLines.push(...lines.slice(0, 180));
-        }
-      } catch {
-        clearTimeout(timeout);
+        fetchedFiles.push(src.label);
+        collectedLines.push(...lines.slice(0, 180));
       }
     })
   );
@@ -415,7 +501,8 @@ export async function fetchLiveNoteShieldNodes(customSubUrl?: string): Promise<N
       nodes: [],
       duplicatesRemoved: 0,
       sourceMode: 'offline-empty',
-      fetchedFiles: [],
+      fetchedFiles,
+      primaryRepoReachable: primary.reachable,
       lastSyncedAt: new Date().toLocaleTimeString(),
       measuredRttMs: 0,
     };
@@ -427,7 +514,7 @@ export async function fetchLiveNoteShieldNodes(customSubUrl?: string): Promise<N
     measuredRttMs
   );
 
-  // Balance protocols so VLESS, VMess, Trojan, Shadowsocks, Hysteria2, SOCKS5/MTProto all surface cleanly
+  // Balance protocols cleanly
   const byProto = new Map<string, NoteShieldNode[]>();
   for (const node of parsed.nodes) {
     const list = byProto.get(node.protocol) || [];
@@ -449,7 +536,6 @@ export async function fetchLiveNoteShieldNodes(customSubUrl?: string): Promise<N
     round++;
   }
 
-  // Probe real reachability/RTT on top batch cleanly
   const probed = await probeLiveLatency(balanced);
 
   return {
@@ -457,15 +543,14 @@ export async function fetchLiveNoteShieldNodes(customSubUrl?: string): Promise<N
     duplicatesRemoved: parsed.duplicatesRemoved,
     sourceMode: 'live-github',
     fetchedFiles,
+    primaryRepoReachable: primary.reachable,
     lastSyncedAt: new Date().toLocaleTimeString(),
     measuredRttMs: probed[0]?.pingMs || measuredRttMs,
   };
 }
 
 /**
- * Runs real HTTP/TCP probe timing against relay hosts (ZERO fake/fabricated latencies!).
- * Reachable nodes receive their honest measured RTT (`pingMs > 0`, `verified: true`);
- * timed-out or unreachable nodes are marked `pingMs: -1` (`verified: false`) cleanly.
+ * Runs REAL TCP socket (Android) or HTTP (Web) latency probes — ZERO fake/fabricated latencies!
  */
 export async function probeLiveLatency(nodes: NoteShieldNode[]): Promise<NoteShieldNode[]> {
   if (nodes.length === 0) return [];
@@ -475,9 +560,8 @@ export async function probeLiveLatency(nodes: NoteShieldNode[]): Promise<NoteShi
 
   const measuredBatch = await Promise.all(
     probeBatch.map(async (node) => {
-      const scheme = node.port === 443 || node.port === 8443 ? 'https' : 'http';
-      const rtt = await measureRealEndpointRtt(`${scheme}://${node.host}:${node.port}`, 2000);
-      if (rtt !== null) {
+      const rtt = await measureRealHostRtt(node.host, node.port, 2200);
+      if (rtt !== null && rtt > 0) {
         return {
           ...node,
           pingMs: rtt,
@@ -492,7 +576,6 @@ export async function probeLiveLatency(nodes: NoteShieldNode[]): Promise<NoteShi
     })
   );
 
-  // Never fabricate synthetic pings for unprobed nodes — mark cleanly as unprobed (-1) until user taps Test
   const unprobedRemainder = remainder.map((node) => ({
     ...node,
     pingMs: -1,
@@ -510,7 +593,7 @@ export async function probeLiveLatency(nodes: NoteShieldNode[]): Promise<NoteShi
 }
 
 /**
- * Builds Android VPN client deep-links so users on Android can import a node into v2rayNG / Hiddify / sing-box in 1 tap.
+ * Builds Android VPN client deep-links for v2rayNG / Hiddify / sing-box export.
  */
 export function buildAndroidVpnImportUri(
   node: NoteShieldNode,
